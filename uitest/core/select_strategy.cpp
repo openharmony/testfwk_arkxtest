@@ -72,6 +72,14 @@ namespace OHOS::uitest {
             hier = parentHie;
         }
 
+        if (needWidgetCoveredAttr_) {
+            Rect realVisible{0, 0, 0, 0};
+            if (!RectAlgorithm::ComputeMaxVisibleRegion(widget.GetBounds(), realOverplayVec_, realVisible)) {
+                widget.SetAttr(UiAttr::COVERED, "true");
+            } else {
+                widget.SetAttr(UiAttr::COVERED, "false");
+            }
+        }
         // calc bounds with overplay windows
         if (overplayWindowBoundsVec_.size() == 0) {
             return;
@@ -156,7 +164,7 @@ namespace OHOS::uitest {
                         const DumpOption &option) override
         {
             elementNodeRef.ClearDFSNext();
-            SetAndCalcSelectWindowRect(window.bounds_, window.invisibleBoundsVec_);
+            SetupWindowSelectGeometry(window, option);
             while (true) {
                 Widget anchorWidget{"test"};
                 if (!elementNodeRef.DFSNext(anchorWidget, window.id_)) {
@@ -254,7 +262,7 @@ namespace OHOS::uitest {
                         const DumpOption &option) override
         {
             elementNodeRef.ClearDFSNext();
-            SetAndCalcSelectWindowRect(window.bounds_, window.invisibleBoundsVec_);
+            SetupWindowSelectGeometry(window, option);
             while (true) {
                 Widget anchorWidget{"anchorWidget"};
                 if (!elementNodeRef.DFSNext(anchorWidget, window.id_)) {
@@ -335,7 +343,7 @@ namespace OHOS::uitest {
                         const DumpOption &option) override
         {
             elementNodeRef.ClearDFSNext();
-            SetAndCalcSelectWindowRect(window.bounds_, window.invisibleBoundsVec_);
+            SetupWindowSelectGeometry(window, option);
             while (true) {
                 Widget anchorWidget{"withInWidget"};
                 if (!elementNodeRef.DFSNext(anchorWidget, window.id_)) {
@@ -429,6 +437,24 @@ namespace OHOS::uitest {
         ~WithInSelectorStrategy() override = default;
     };
 
+    void SelectStrategy::SetupWindowSelectGeometry(const Window &window, const DumpOption &option)
+    {
+        needWidgetCoveredAttr_ = false;
+        realOverplayVec_.clear();
+        if (option.includeCovered_) {
+            SetAndCalcSelectWindowRect(window.bounds_, std::vector<Rect>{});
+            if (HasExtendedAttrToken(option.extendedAttrs_, ATTR_NAMES[UiAttr::COVERED])) {
+                // widget-level covered attr is auto-enabled by dumpLayout -c
+                needWidgetCoveredAttr_ = true;
+                realOverplayVec_ = window.invisibleBoundsVec_;
+            }
+        } else if (!option.notMergeWindow_) {
+            SetAndCalcSelectWindowRect(window.bounds_, window.invisibleBoundsVec_);
+        } else {
+            windowBounds_ = window.bounds_;
+        }
+    }
+
     class PlainSelectorStrategy : public SelectStrategy {
     public:
         PlainSelectorStrategy() = default;
@@ -439,11 +465,7 @@ namespace OHOS::uitest {
                         const DumpOption &option) override
         {
             elementNodeRef.ClearDFSNext();
-            if (!option.notMergeWindow_) {
-                SetAndCalcSelectWindowRect(window.bounds_, window.invisibleBoundsVec_);
-            } else {
-                windowBounds_ = window.bounds_;
-            }
+            SetupWindowSelectGeometry(window, option);
             while (true) {
                 Widget myselfWidget{"myselfWidget"};
                 if (!elementNodeRef.DFSNext(myselfWidget, window.id_)) {
@@ -503,7 +525,7 @@ namespace OHOS::uitest {
                         const DumpOption &option) override
         {
             elementNodeRef.ClearDFSNext();
-            SetAndCalcSelectWindowRect(window.bounds_, window.invisibleBoundsVec_);
+            SetupWindowSelectGeometry(window, option);
             std::vector<int> fakeTargetWidgets;
             while (true) {
                 Widget myselfWidget{"myselfWidget"};

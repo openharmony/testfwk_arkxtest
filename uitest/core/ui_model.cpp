@@ -38,6 +38,9 @@ namespace OHOS::uitest {
         stringstream os;
         os << "Widget{";
         for (int i = 0; i < UiAttr::MAX; i++) {
+            if (i == UiAttr::COVERED && attributeVec_[i].empty()) {
+                continue;
+            }
             os << ATTR_NAMES[i] << "='" << attributeVec_[i] << "',";
         }
         os << "}";

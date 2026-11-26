@@ -52,11 +52,14 @@ namespace OHOS::uitest {
     protected:
         virtual void RefreshWidgetBounds(Widget &widget, const Window &window);
         virtual void CalcWidgetVisibleBounds(Widget &widget);
+        virtual void SetupWindowSelectGeometry(const Window &window, const DumpOption &option);
         std::vector<WidgetMatchModel> anchorMatch_;
         std::vector<WidgetMatchModel> myselfMatch_;
         bool wantMulti_ = false;
         Rect windowBounds_{0, 0, 0, 0};
         std::vector<Rect> overplayWindowBoundsVec_;
+        std::vector<Rect> realOverplayVec_;
+        bool needWidgetCoveredAttr_ = false;
         std::map<string, Rect> clipers_;
     };
 } // namespace OHOS::uitest

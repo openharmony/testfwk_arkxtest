@@ -46,6 +46,24 @@ namespace OHOS::uitest {
         COMPONENT_SCROLL_END,
         COMPONENT_TEXT_CHANGED,
     };
+
+    /**Logical actions dispatched to widgets via AAMS, window-visibility independent.*/
+    enum class UiLogicalAction : uint8_t {
+        CLICK,
+        LONG_CLICK,
+        SCROLL_FORWARD,
+        SCROLL_BACKWARD,
+    };
+
+    /**Address of the widget that a logical action targets. displayId -1 means the default display.*/
+    struct UiActionTarget {
+        int32_t windowId = -1;
+        int64_t accessibilityId = -1;
+        int32_t displayId = -1;
+    };
+
+    bool ParseUiLogicalAction(string_view name, UiLogicalAction &action);
+    string_view DescribeUiLogicalAction(UiLogicalAction action);
   
     struct UiEventSourceInfo {
         std::string bundleName;
@@ -57,7 +75,6 @@ namespace OHOS::uitest {
         std::string componentId = "";
         Rect componentRect;
     };
-
     struct EventOptionsInfo {
         int32_t windowType = 0;
         std::string bundleName;
@@ -80,6 +97,14 @@ namespace OHOS::uitest {
             Widget* widget = nullptr) {};
     };
 
+    /**Query options for collecting UI windows from the system.*/
+    struct WindowQueryOption {
+        int32_t targetDisplay = -1;
+        bool skipWaitForUiSteady = false;
+        bool needAbilityInfo = false;
+        bool includeCovered = false;
+    };
+
     class UiController {
     public:
         UiController() {};
@@ -91,13 +116,17 @@ namespace OHOS::uitest {
             return true;
         };
 
-        virtual void GetUiWindows(std::map<int32_t, vector<Window>> &out, int32_t targetDisplay = -1,
-            bool skipWaitForUiSteady = false, bool needAbilityInfo = false) {};
+        virtual void GetUiWindows(std::map<int32_t, vector<Window>> &out, const WindowQueryOption &option) {};
 
         virtual bool GetWidgetsInWindow(const Window &winInfo, unique_ptr<ElementNodeIterator> &elementIterator,
             AamsWorkMode mode)
         {
             return false;
+        };
+
+        virtual void ExecuteAccessibilityAction(const UiActionTarget &target, UiLogicalAction action,
+            ApiCallErr &error) {
+            error = ApiCallErr(ERR_OPERATION_UNSUPPORTED, "Not implemented");
         };
 
         virtual bool WaitForUiSteady(uint32_t idleThresholdMs, uint32_t timeoutSec) const

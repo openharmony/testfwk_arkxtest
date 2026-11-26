@@ -339,6 +339,7 @@ ohos_unittest("uitest_core_unittest") {
     "${source_root}/test/frontend_api_handler_isreachable_test.cpp",
     "${source_root}/test/rect_algorithm_test.cpp",
     "${source_root}/test/select_strategy_test.cpp",
+    "${source_root}/test/ui_accessibility_action_test.cpp",
     "${source_root}/test/ui_action_test.cpp",
     "${source_root}/test/ui_driver_test.cpp",
     "${source_root}/test/ui_model_test.cpp",
@@ -442,6 +443,7 @@ ohos_unittest("uitest_ipc_unittest") {
   external_deps = [
     "ability_base:base",
     "ability_base:want",
+    "common_event_service:cesfwk_innerkits",
     "googletest:gtest_main",
     "hilog:libhilog",
     "ipc:ipc_single",

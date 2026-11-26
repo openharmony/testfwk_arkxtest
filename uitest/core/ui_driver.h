@@ -84,6 +84,9 @@ namespace OHOS::uitest {
 
         void DumpUiHierarchy(nlohmann::json &out, DumpOption &option, ApiCallErr &error);
 
+        void ExecuteAccessibilityAction(const UiActionTarget &target, UiLogicalAction action,
+            ApiCallErr &error);
+
         const FrontEndClassDef &GetFrontendClassDef() const override
         {
             return DRIVER_DEF;
@@ -162,9 +165,12 @@ namespace OHOS::uitest {
             int32_t speed, const UiOpArgs& uiOpArgs) const;
         bool TextToKeyEvents(string_view text, std::vector<KeyEvent> &events, ApiCallErr &error);
         // UI objects that are needed to be updated before each interaction and used in the interaction
-        void UpdateUIWindows(ApiCallErr &error, int32_t targetDisplay = -1,
-            bool skipWaitForUiSteady = false, bool needAbilityInfo = false);
+        void UpdateUIWindows(ApiCallErr &error, const WindowQueryOption &option);
         void DumpWindowsInfo(const DumpOption &option, Rect &mergeBounds, nlohmann::json &childDom);
+
+        void AttachExternDumpAttrs(const DumpOption &option, nlohmann::json &out);
+
+        void CollectFoundWidgets(const WidgetSelector &selector, vector<unique_ptr<Widget>> &rev);
         
         struct DisplayInfo {
             Point topLeft;

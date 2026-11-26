@@ -71,6 +71,7 @@ namespace OHOS::uitest {
     "  -m <true/false>          whether merge windows, true means to merge, set it true when not use this option\n"
     "  -d <displayId>                                           specifies the locate screen of the target window\n"
     "  -e <attributeName>                            extend by adding the specified attribute (uniqueId, accessibility)\n"
+    "  -c                                                        include windows covered by higher-layer windows\n"
     "start-daemon <token>                                                                 start the test process\n"
     "uiRecord                                                                            recording Ui Operations\n"
     "  record                                                           Write Ui event information into csv file\n"
@@ -93,9 +94,15 @@ namespace OHOS::uitest {
     "  keyEvent <keyID_0> <keyID_1> [keyID_2] [displayId]                               keyID_2 default to None \n"
     "  inputText <x> <y> <text> [displayId]                             inputText at the target coordinate point\n"
     "  text <text> [displayId]                               input text at the location where is already focused\n"
+    "uiAction                                                                  trigger logical component actions\n"
+    "  help                                                                                 print uiAction usage\n"
+    "  click -w <windowId> -a <accessibilityId> [-d <displayId>]                             click on the target\n"
+    "  longClick -w <windowId> -a <accessibilityId> [-d <displayId>]                    long click on the target\n"
+    "  scrollForward -w <windowId> -a <accessibilityId> [-d <displayId>]            scroll forward on the target\n"
+    "  scrollBackward -w <windowId> -a <accessibilityId> [-d <displayId>]          scroll backward on the target\n"
     "--version                                                                        print current tool version\n";
 
-    const std::string VERSION = "7.1.0.2";
+    const std::string VERSION = "7.1.0.3";
     struct option g_longoptions[] = {
         {nullptr, required_argument, nullptr, 'p'},
         {nullptr, required_argument, nullptr, 'd'},
@@ -248,15 +255,17 @@ namespace OHOS::uitest {
                     PrintToConsole(usage);
                     return EXIT_FAILURE;
                 case 'i':
-                    params.insert(pair<char, string>(opt, "true"));
-                    break;
                 case 'a':
-                    params.insert(pair<char, string>(opt, "true"));
+                case 'c':
+                    if (optarg == nullptr) {
+                        params.insert(pair<char, string>(opt, "true"));
+                    } else {
+                        params.insert(pair<char, string>(opt, optarg));
+                    }
                     break;
                 case 'l':
                     params.insert(pair<char, string>(opt, "true"));
                     break;
-                case 'c':
                 case 'W':
                 case 'm':
                     if (strcmp(optarg, "true") && strcmp(optarg, "false")) {
@@ -336,7 +345,7 @@ namespace OHOS::uitest {
     {
         const vector<string> knownAttrs = {"uniqueId", "accessibility"};
         std::vector<std::string> amsAttrs;
-        for (int i = static_cast<int>(UiAttr::ACCESSIBILITY_TEXT); i < static_cast<int>(UiAttr::MAX); ++i) {
+        for (int i = static_cast<int>(UiAttr::ACCESSIBILITY_TEXT); i < static_cast<int>(UiAttr::COVERED); ++i) {
             amsAttrs.emplace_back(std::string(ATTR_NAMES[i]));
         }
         std::vector<std::string> argvVec;
@@ -361,8 +370,13 @@ namespace OHOS::uitest {
     {
         option.listWindows_ = params.find('i') != params.end();
         option.addExternAttr_ = params.find('a') != params.end();
+        option.includeCovered_ = params.find('c') != params.end();
         if (option.listWindows_ && option.addExternAttr_) {
             PrintToConsole("The -a and -i options cannot be used together.");
+            return false;
+        }
+        if (option.listWindows_ && option.includeCovered_) {
+            PrintToConsole("The -c and -i options cannot be used together.");
             return false;
         }
         auto iter = params.find('p');
@@ -381,6 +395,10 @@ namespace OHOS::uitest {
                 return false;
             }
         }
+        if (option.includeCovered_ && !HasExtendedAttrToken(option.extendedAttrs_, "covered")) {
+            // -c mode emits the widget-level covered attr by default, via the extended-attrs channel
+            option.extendedAttrs_ += "covered ";
+        }
         return true;
     }
 
@@ -392,7 +410,15 @@ namespace OHOS::uitest {
         auto savePath = "/data/local/tmp/layout_" + ts + ".json";
         option.savePath_ = savePath;
         map<char, string> params;
-        if (GetParam(argc, argv, "p:w:b:m:e:d:ia", HELP_MSG, params) == EXIT_FAILURE) {
+        // -c is a boolean switch; reject if a non-option value follows it (e.g. -c false)
+        for (int i = TWO; i < argc; ++i) {
+            if (strcmp(argv[i], "-c") == 0 && i + 1 < argc && argv[i + 1][0] != '-') {
+                PrintToConsole("Invalid params");
+                PrintToConsole(HELP_MSG);
+                return EXIT_FAILURE;
+            }
+        }
+        if (GetParam(argc, argv, "p:w:b:m:e:d:iac", HELP_MSG, params) == EXIT_FAILURE) {
             return EXIT_FAILURE;
         }
         if (!ParseDumpOption(params, option)) {
@@ -419,6 +445,7 @@ namespace OHOS::uitest {
         cmd.SetParam("mergeWindow", option.notMergeWindow_);
         cmd.SetParam("displayId", to_string(option.displayId_));
         cmd.SetParam("extendedAttrs", string(option.extendedAttrs_));
+        cmd.SetParam("includeCovered", option.includeCovered_);
         ApiTransactor::SendBroadcastCommand(cmd, err);
         if (err.code_ == NO_ERROR) {
             PrintToConsole("DumpLayout saved to:" + option.savePath_);
@@ -484,7 +511,105 @@ namespace OHOS::uitest {
         option.notMergeWindow_ = cmd.GetBoolParam("mergeWindow", true);
         option.displayId_ = atoi(cmd.GetStringParam("displayId").c_str());
         option.extendedAttrs_ = cmd.GetStringParam("extendedAttrs");
+        option.includeCovered_ = cmd.GetBoolParam("includeCovered", false);
         return option;
+    }
+
+    static std::string GetUiActionUsage()
+    {
+        return "USAGE : \n"
+            "help                                                                               print uiAction usage\n"
+            "click -w <windowId> -a <accessibilityId> [-d <displayId>]                        click on the target\n"
+            "longClick -w <windowId> -a <accessibilityId> [-d <displayId>]               long click on the target\n"
+            "scrollForward -w <windowId> -a <accessibilityId> [-d <displayId>]       scroll forward on the target\n"
+            "scrollBackward -w <windowId> -a <accessibilityId> [-d <displayId>]     scroll backward on the target\n";
+    }
+
+    static void PrintUiActionMessage()
+    {
+        PrintToConsole(GetUiActionUsage());
+    }
+
+    constexpr int32_t DECIMAL_RADIX = 10;
+
+    static bool ParseNumberArg(const char *str, int64_t &value)
+    {
+        errno = 0;
+        char *end = nullptr;
+        value = strtoll(str, &end, DECIMAL_RADIX);
+        return end != nullptr && end != str && *end == '\0' && errno != ERANGE;
+    }
+
+    static bool ParseUiActionParam(const map<char, string> &params, UiActionTarget &param)
+    {
+        int64_t windowId = 0;
+        int64_t accessibilityId = 0;
+        if (!ParseNumberArg(params.at('w').c_str(), windowId) || windowId <= 0 || windowId > INT32_MAX ||
+            !ParseNumberArg(params.at('a').c_str(), accessibilityId) || accessibilityId < 0) {
+            PrintToConsole("Please confirm that the windowId and accessibilityId are correct. \n");
+            PrintUiActionMessage();
+            return false;
+        }
+        param.windowId = static_cast<int32_t>(windowId);
+        param.accessibilityId = accessibilityId;
+        auto displayIdIter = params.find('d');
+        if (displayIdIter != params.end()) {
+            int64_t displayId = -1;
+            if (!ParseNumberArg(displayIdIter->second.c_str(), displayId) || displayId < -1 ||
+                displayId > INT32_MAX) {
+                PrintToConsole("Please confirm that the displayId is correct. \n");
+                PrintUiActionMessage();
+                return false;
+            }
+            param.displayId = static_cast<int32_t>(displayId);
+        }
+        return true;
+    }
+
+    static bool GetUiActionTargetForCmd(const OHOS::AAFwk::Want &cmd, UiActionTarget &target)
+    {
+        int64_t windowId = 0;
+        int64_t accessibilityId = 0;
+        int64_t displayId = -1;
+        if (!ParseNumberArg(cmd.GetStringParam("windowId").c_str(), windowId) || windowId <= 0 ||
+            windowId > INT32_MAX ||
+            !ParseNumberArg(cmd.GetStringParam("accessibilityId").c_str(), accessibilityId) ||
+            accessibilityId < 0 ||
+            !ParseNumberArg(cmd.GetStringParam("displayId").c_str(), displayId) || displayId < -1 ||
+            displayId > INT32_MAX) {
+            return false;
+        }
+        target.windowId = static_cast<int32_t>(windowId);
+        target.accessibilityId = accessibilityId;
+        target.displayId = static_cast<int32_t>(displayId);
+        return true;
+    }
+
+    static void UiActionImpl(const UiActionTarget &target, UiLogicalAction action,
+        bool initController, ApiCallErr &err)
+    {
+        if (initController) {
+            UiDriver::RegisterController(make_unique<SysUiController>());
+        }
+        auto driver = UiDriver();
+        driver.ExecuteAccessibilityAction(target, action, err);
+    }
+
+    static void HandleBroadcastCommand(const OHOS::AAFwk::Want &cmd, ApiCallErr &err)
+    {
+        if (cmd.GetStringParam("command") == "uiAction") {
+            UiLogicalAction action = UiLogicalAction::CLICK;
+            UiActionTarget target;
+            if (!ParseUiLogicalAction(cmd.GetStringParam("action"), action) ||
+                !GetUiActionTargetForCmd(cmd, target)) {
+                err = ApiCallErr(ERR_INVALID_INPUT, "Invalid uiAction command");
+                return;
+            }
+            UiActionImpl(target, action, false, err);
+            return;
+        }
+        auto option = GetOptionForCmd(cmd);
+        DumpLayoutImpl(option, false, err);
     }
 
     static int32_t StartDaemon(string_view token, int32_t argc, char *argv[])
@@ -500,11 +625,8 @@ namespace OHOS::uitest {
         }
         LOG_I("Server starting up");
         UiDriver::RegisterController(make_unique<SysUiController>());
-        // accept remopte dump request during deamon running (initController=false)
-        ApiTransactor::SetBroadcastCommandHandler([] (const OHOS::AAFwk::Want &cmd, ApiCallErr &err) {
-            auto option = GetOptionForCmd(cmd);
-            DumpLayoutImpl(option, false, err);
-        });
+        // accept remote dump/uiAction request during daemon running (initController=false)
+        ApiTransactor::SetBroadcastCommandHandler(HandleBroadcastCommand);
         if (token == "singleness") {
             ExecuteExtension(VERSION, argc, argv);
             LOG_I("Server exit");
@@ -601,6 +723,67 @@ namespace OHOS::uitest {
         return UiActionInput(argc, argv);
     }
 
+    static void UiActionBroadcastFallback(const UiActionTarget &param, const std::string &subcommand,
+        ApiCallErr &error)
+    {
+        // Cannot connect to AAMS, broadcast request to running uitest-daemon if any.
+        // The local connection message is discarded (same as dumpLayout): the final
+        // console output only carries the fallback result, system errors stay in hilog.
+        error = ApiCallErr(NO_ERROR);
+        auto cmd = OHOS::AAFwk::Want();
+        cmd.SetParam("command", string("uiAction"));
+        cmd.SetParam("action", subcommand);
+        cmd.SetParam("windowId", to_string(param.windowId));
+        cmd.SetParam("accessibilityId", to_string(param.accessibilityId));
+        cmd.SetParam("displayId", to_string(param.displayId));
+        ApiTransactor::SendBroadcastCommand(cmd, error);
+    }
+
+    static int32_t UiAction(int32_t argc, char *argv[])
+    {
+        if (argc < THREE) {
+            PrintToConsole("Missing parameter. \n");
+            PrintUiActionMessage();
+            return EXIT_FAILURE;
+        }
+        std::string subcommand = argv[TWO];
+        if (subcommand == "help") {
+            PrintUiActionMessage();
+            return EXIT_SUCCESS;
+        }
+        UiLogicalAction action = UiLogicalAction::CLICK;
+        if (!ParseUiLogicalAction(subcommand, action)) {
+            PrintToConsole("Invalid parameters. \n");
+            PrintUiActionMessage();
+            return EXIT_FAILURE;
+        }
+        map<char, string> params;
+        if (GetParam(argc, argv, "w:a:d:", GetUiActionUsage(), params) == EXIT_FAILURE) {
+            return EXIT_FAILURE;
+        }
+        if (params.find('w') == params.end() || params.find('a') == params.end()) {
+            PrintToConsole("Missing parameter. \n");
+            PrintUiActionMessage();
+            return EXIT_FAILURE;
+        }
+        UiActionTarget param;
+        if (!ParseUiActionParam(params, param)) {
+            return EXIT_FAILURE;
+        }
+        ApiCallErr error = ApiCallErr(NO_ERROR);
+        UiActionImpl(param, action, true, error);
+        if (error.code_ == ERR_INITIALIZE_FAILED) {
+            UiActionBroadcastFallback(param, subcommand, error);
+        }
+        string actionName(DescribeUiLogicalAction(action));
+        if (error.code_ == NO_ERROR) {
+            PrintToConsole("Execute " + actionName + " successfully");
+            return EXIT_SUCCESS;
+        }
+        PrintToConsole("Execute " + actionName + " failed: " + error.message_);
+        return EXIT_FAILURE;
+    }
+
     extern "C" int32_t main(int32_t argc, char *argv[])
     {
         fdsan_set_error_level(FDSAN_ERROR_LEVEL_FATAL);
@@ -621,6 +804,8 @@ namespace OHOS::uitest {
             _Exit(UiRecord(argc, argv));
         } else if (command == "uiInput") {
             _Exit(UiInput(argc, argv));
+        } else if (command == "uiAction") {
+            _Exit(UiAction(argc, argv));
         } else if (command == "--version") {
             PrintToConsole(VERSION);
             _Exit(EXIT_SUCCESS);

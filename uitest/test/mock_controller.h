@@ -118,20 +118,57 @@ namespace OHOS::uitest {
             displayToUserMap_[displayId] = userId;
         }
 
-        void GetUiWindows(std::map<int32_t, vector<Window>> &out, int32_t targetDisplay,
-            bool skipWaitForUiSteady, bool needAbilityInfo) override
+        void GetUiWindows(std::map<int32_t, vector<Window>> &out, const WindowQueryOption &option) override
         {
             for (auto iter = testIn.cbegin(); iter != testIn.cend(); ++iter) {
                 Window win = iter->second;
-                if (targetDisplay != -1 && win.displayId_ != targetDisplay) {
+                if (option.targetDisplay != -1 && win.displayId_ != option.targetDisplay) {
+                    continue;
+                }
+                if (!option.includeCovered && win.isCovered_) {
                     continue;
                 }
                 out[win.displayId_].emplace_back(win);
             }
-            auto userIdIt = displayToUserMap_.find(targetDisplay);
+            auto userIdIt = displayToUserMap_.find(option.targetDisplay);
             if (userIdIt != displayToUserMap_.end()) {
                 currentUser_ = userIdIt->second;
             }
+        }
+
+        void ExecuteAccessibilityAction(const UiActionTarget &target, UiLogicalAction action,
+            ApiCallErr &error) override
+        {
+            lastActionWindowId_ = target.windowId;
+            lastActionAccessibilityId_ = target.accessibilityId;
+            lastAction_ = action;
+            actionCallCount_++;
+            error = actionError_;
+        }
+
+        void SetExecuteAccessibilityActionError(const ApiCallErr &error)
+        {
+            actionError_ = error;
+        }
+
+        int32_t GetLastActionWindowId() const
+        {
+            return lastActionWindowId_;
+        }
+
+        int64_t GetLastActionAccessibilityId() const
+        {
+            return lastActionAccessibilityId_;
+        }
+
+        UiLogicalAction GetLastAction() const
+        {
+            return lastAction_;
+        }
+
+        uint32_t GetActionCallCount() const
+        {
+            return actionCallCount_;
         }
     private:
         std::map<int, Window> testIn;
@@ -139,6 +176,11 @@ namespace OHOS::uitest {
         std::map<int32_t, int32_t> displayToUserMap_ = {{0, -1}, {1, -1}};
         int32_t currentUser_ = -1;
         bool touchPadExist_ = false;
+        int32_t lastActionWindowId_ = -1;
+        int64_t lastActionAccessibilityId_ = -1;
+        UiLogicalAction lastAction_ = UiLogicalAction::CLICK;
+        ApiCallErr actionError_ = ApiCallErr(NO_ERROR);
+        uint32_t actionCallCount_ = 0;
     };
 } // namespace OHOS::uitest
 #endif
