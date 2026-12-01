@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// modify
+
 import {SuiteService, SpecService, ExpectService, ReportService} from './service';
 import {ConfigService} from './module/config/configService';
 import {SpecEvent, TaskEvent, SuiteEvent} from './event';
@@ -90,13 +90,13 @@ class Core {
         }
     }
 
-    async fireEvents(serviceName, eventName) {
+    async fireEvents(serviceName, eventName, ...args) {
         const eventObj = this.events[serviceName];
         if (!eventObj) {
             return;
         }
         for (const [attr, event] of Object.entries(eventObj)) {
-            await eventObj[attr][eventName]();
+            await eventObj[attr][eventName](...args);
         }
     }
 

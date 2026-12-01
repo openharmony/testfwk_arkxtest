@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// modify
+
 import { ClassFilter, NotClassFilter, SuiteAndItNameFilter, TestTypesFilter, NestFilter } from './Filter';
 import { TAG, TESTTYPE, LEVEL, SIZE, KEYSET } from '../../Constant';
 const STRESS_RULE = /^[1-9]\d*$/;
@@ -41,6 +41,16 @@ class ConfigService {
         this.filterXdescribe = [];
         this.testTag = [];
         this.enableFailureCapture = false;
+        // Concurrent execution config (merged from source)
+        this.executeMode = 'serial';  // 'serial' | 'worker' | 'async'
+        this.maxConcurrency = null;   // Concurrency (Worker count / Promise pool size); null = use entry-function default
+        this.assignedSuites = null;   // Suites assigned to current worker in worker mode
+        this.assignedSpecs = null;    // Specs assigned to current it-level sub-worker (worker mode only)
+        // Fields used by it-level concurrency (runConcurrentSpecs) to compute
+        // the it-level pool size = floor(maxConcurrency / suiteLevelConcurrency).
+        this.parallelSuitesCount = null;  // async mode: number of concurrently running top-level describes
+        this.workerNum = null;             // worker mode: number of Worker threads
+        this.itWorkerScriptUrl = null;     // worker mode: sub-Worker script URL for it-level concurrency
     }
 
     init(coreContext) {
@@ -180,6 +190,23 @@ class ConfigService {
             if (params.snapshotWhenFail === 'true') {
                 this.enableFailureCapture = true;
                 console.info(`${TAG}Failure capture enabled by command line parameter`);
+            }
+            // Concurrent execution mode parameter parsing
+            // -s executeMode serial|worker|async
+            const executeModeParam = params.executeMode;
+            if (executeModeParam === 'worker') {
+                this.executeMode = 'worker';
+            } else if (executeModeParam === 'async') {
+                this.executeMode = 'async';
+            } else {
+                this.executeMode = 'serial';
+            }
+            // -s maxConcurrency N
+            if (params.maxConcurrency !== undefined && params.maxConcurrency !== '' && params.maxConcurrency !== null) {
+                const n = Number(params.maxConcurrency);
+                if (n > 0) {
+                    this.maxConcurrency = n;
+                }
             }
             this.filterParam = {
                 testType: TESTTYPE,

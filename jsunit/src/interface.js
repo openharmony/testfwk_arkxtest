@@ -12,16 +12,32 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// modify
+
 import Core from './core';
 
 const core = Core.getInstance();
 
-const describe = function (desc, func) {
-    return Reflect.has(core, 'describe') ? core.describe(desc, func) : (desc, func) => { };
+// Supports two signatures:
+//   describe(desc, func)                  — legacy
+//   describe(desc, options, func)         — with { parallelizable } options
+const describe = function (desc, optionsOrFunc, func) {
+    if (typeof optionsOrFunc === 'function') {
+        // Legacy signature: describe(desc, func)
+        return Reflect.has(core, 'describe') ? core.describe(desc, optionsOrFunc) : (desc, func) => { };
+    }
+    // New signature: describe(desc, options, func)
+    return Reflect.has(core, 'describe') ? core.describe(desc, optionsOrFunc, func) : (desc, options, func) => { };
 };
-const it = function (desc, filter, func, timeout, tag) {
-    return Reflect.has(core, 'it') ? core.it(desc, filter, func, timeout, tag) : (desc, filter, func, timeout, tag) => { };
+// Supports two signatures:
+//   it(desc, filter, func, timeout, tag)              — legacy
+//   it(desc, filter, func, options)                   — with { parallelizable, timeout, tag } options
+const it = function (desc, filter, func, timeoutOrOptions, tag) {
+    if (typeof timeoutOrOptions === 'object' && timeoutOrOptions !== null) {
+        // New signature: it(desc, filter, func, options)
+        return Reflect.has(core, 'it') ? core.it(desc, filter, func, timeoutOrOptions) : (desc, filter, func, options) => { };
+    }
+    // Legacy signature: it(desc, filter, func, timeout, tag)
+    return Reflect.has(core, 'it') ? core.it(desc, filter, func, timeoutOrOptions, tag) : (desc, filter, func, timeout, tag) => { };
 };
 const beforeItSpecified = function (itDescs, func) {
     return Reflect.has(core, 'beforeItSpecified') ? core.beforeItSpecified(itDescs, func) : (itDescs, func) => { };

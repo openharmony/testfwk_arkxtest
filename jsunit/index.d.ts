@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// modify
+
 export const DEFAULT = 0B0000
 
 export const when: when;
@@ -168,4 +168,8 @@ export class Hypium {
   static unregisterAssert(customAssertion: string | Function): void
   static hypiumWorkerTest(abilityDelegator: Object, abilityDelegatorArguments: Object, testsuite: Function, workerPort: Object): void;
   static hypiumInitWorkers(abilityDelegator: Object, scriptURL: string, workerNum: number, params: Object): void;
+  // 并行 Worker 端的执行入口（Worker 脚本中调用）
+  static hypiumParallelWorkerTest(abilityDelegator: Object, abilityDelegatorArguments: Object, testsuite: Function, workerPort: Object, assignedSuites: string[], itWorkerScriptUrl?: string): void;
+  // it 级子 Worker 端的执行入口（子 Worker 脚本中调用）
+  static hypiumParallelItWorkerTest(abilityDelegator: Object, abilityDelegatorArguments: Object, testsuite: Function, workerPort: Object, assignedSuites: string[], assignedSpecs: string[], itWorkerScriptUrl?: string): void;
 }

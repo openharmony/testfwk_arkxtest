@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// modify
+
 /**
  * define the testcase type : TestType, Size , Level
  */
@@ -97,5 +97,7 @@ export const KEYSET = [
     'level', 'testType', 'size', 'timeout', 'dryRun', 'random',
     'breakOnError', 'stress', 'coverage', 'skipMessage', 'runSkipped',
     '-s tag', 'tag',
-    '-s snapshotWhenFail', 'snapshotWhenFail'
+    '-s snapshotWhenFail', 'snapshotWhenFail',
+    '-s executeMode', 'executeMode',
+    '-s maxConcurrency', 'maxConcurrency'
 ];

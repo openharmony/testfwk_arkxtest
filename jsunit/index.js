@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// modify
+
 import Core from './src/core';
 import { DEFAULT, TestType, Size, Level, TAG, PrintTag } from './src/Constant';
 import DataDriver from './src/module/config/DataDriver';
@@ -46,6 +46,33 @@ class Hypium {
     }
 
     static hypiumTest(abilityDelegator, abilityDelegatorArguments, testsuite) {
+        const executeMode = abilityDelegatorArguments !== null
+            ? abilityDelegatorArguments.parameters['-s executeMode']
+            : 'serial';
+        console.info(`${TAG} hypiumTest: detected mode=${executeMode}`);
+        console.info(`${TAG} zzzzzz hypiumTest ENTER, mode=${executeMode}`);
+        if (executeMode === 'async') {
+            console.info(`${TAG} zzzzzz hypiumTest → hypiumAsyncTest`);
+            return Hypium.hypiumAsyncTest(abilityDelegator, abilityDelegatorArguments, testsuite);
+        }
+        if (executeMode === 'worker') {
+            const scriptURL = "entry_test/ets/__parallelWorker.ts";
+            console.info(`${TAG} zzzzzz hypiumTest → hypiumParallelTest, scriptURL=${scriptURL}`);
+            return Hypium.hypiumParallelTest(abilityDelegator, abilityDelegatorArguments, testsuite, scriptURL);
+        }
+        // serial 模式
+        console.info(`${TAG} zzzzzz hypiumTest → hypiumSerialTest`);
+        return Hypium.hypiumSerialTest(abilityDelegator, abilityDelegatorArguments, testsuite);
+    }
+
+    /**
+     * 串行执行模式入口（主线程，所有 suite 顺序执行）
+     * - 所有 describe 在主线程按注册顺序串行执行
+     * - 通过 core.execute() 触发 rootSuite.asyncRun
+     */
+    static hypiumSerialTest(abilityDelegator, abilityDelegatorArguments, testsuite) {
+        console.info(`${TAG}, hypiumSerialTest call`);
+        console.info(`${TAG} zzzzzz hypiumSerialTest ENTER`);
         const core = Core.getInstance();
         const expectExtend = new ExpectExtend({
             'id': 'extend'
@@ -70,6 +97,772 @@ class Hypium {
         testsuite();
         core.execute(abilityDelegator);
     }
+
+    /**
+     * async 执行模式入口（主线程 Promise 并发池）
+     * - 主线程执行，无需 Worker
+     * - describe 级并发，通过 Promise 并发池限制同时 pending 的数量
+     * - parallelizable=false 标注的 describe 在并发段完成后串行执行
+     * - delegator 直接可用，无需 postMessage 序列化
+     */
+    static async hypiumAsyncTest(abilityDelegator, abilityDelegatorArguments, testsuite, maxConcurrency = 8) {
+        console.info(`${TAG}, hypiumAsyncTest call, maxConcurrency=${maxConcurrency}`);
+        console.info(`${TAG} zzzzzz hypiumAsyncTest ENTER, maxConcurrency=${maxConcurrency}`);
+
+        const core = Core.getInstance();
+        core.addService('expect', new ExpectExtend({ 'id': 'extend' }));
+        const ohReport = new OhReport({
+            'delegator': abilityDelegator,
+            'abilityDelegatorArguments': abilityDelegatorArguments
+        });
+        core.addService('report', ohReport);
+        SysTestKit.delegator = abilityDelegator;
+        core.init();
+        core.subscribeEvent('spec', ohReport);
+        core.subscribeEvent('suite', ohReport);
+        core.subscribeEvent('task', ohReport);
+
+        const configService = core.getDefaultService('config');
+        if (abilityDelegatorArguments !== null) {
+            configService.setConfig(configService.translateParams(abilityDelegatorArguments.parameters));
+        }
+        // 强制 async 模式
+        configService.executeMode = 'async';
+        // CLI -s maxConcurrency 优先；仅当 CLI 未提供时才使用函数参数传入的 maxConcurrency
+        if (!configService.maxConcurrency) {
+            configService.maxConcurrency = maxConcurrency;
+        }
+
+        // 注册所有 suite（describe 的 options 参数在此阶段解析，suite.isParallelizable 标注生效）
+        testsuite();
+
+        const suiteService = core.getDefaultService('suite');
+        const rootSuite = suiteService.rootSuite;
+
+        // 触发 taskStart 事件
+        await core.fireEvents('task', 'taskStart');
+        console.info(`${TAG} zzzzzz hypiumAsyncTest taskStart fired`);
+
+        // async 并发池执行（内部含串行段衔接）
+        console.info(`${TAG} zzzzzz hypiumAsyncTest → asyncParallelRun START`);
+        await rootSuite.asyncParallelRun(core);
+        console.info(`${TAG} zzzzzz hypiumAsyncTest → asyncParallelRun DONE`);
+
+        // 聚合 summary
+        const summary = suiteService.getSummary();
+        console.info(`${TAG} async summary: ${JSON.stringify(summary)}`);
+        console.info(`${TAG} zzzzzz hypiumAsyncTest summary=${JSON.stringify(summary)}`);
+
+        await core.fireEvents('task', 'taskDone');
+        console.info(`${TAG} zzzzzz hypiumAsyncTest taskDone fired`);
+
+        // 输出最终结果
+        const hasFailure = summary.failure > 0 || summary.error > 0;
+        const message =
+            `\n${PrintTag.OHOS_REPORT_RESULT}: stream=Tests run: ` + summary.total +
+            ', Failure: ' + summary.failure +
+            ', Error: ' + summary.error +
+            ', Pass: ' + summary.pass +
+            ', Ignore: ' + summary.ignore +
+            '\n' + `${PrintTag.OHOS_REPORT_CODE}: ` + (hasFailure ? -1 : 0) + '\n';
+        console.info(`${message}`);
+        abilityDelegator.printSync(message);
+
+        console.info(`${TAG}, [end] async test`);
+        console.info(`${TAG} zzzzzz hypiumAsyncTest EXIT → finishTest`);
+        abilityDelegator.finishTest('async test finished!!!', 0, () => { });
+    }
+
+    /**
+     * 并行测试执行入口（主线程调用）
+     * 1. 调用 testsuite() 收集所有 suite 名称
+     * 2. round-robin 分发 suite 到各 Worker
+     * 3. 各 Worker 只执行分配到的 suite
+     * 4. 收集所有 Worker 结果，在主线程按序输出报告
+     *
+     * @param abilityDelegator - abilityDelegator 实例
+     * @param abilityDelegatorArguments - 命令行参数
+     * @param testsuite - 测试套入口函数（主线程用，用于 suite 发现）
+     * @param workerScriptUrl - 并行 Worker 脚本路径（用户需提供适配 testsuite 的脚本）
+     * @param workerNum - Worker 数量（默认 4）
+     */
+    static async hypiumParallelTest(abilityDelegator, abilityDelegatorArguments, testsuite, workerScriptUrl, workerNum = 8) {
+        console.info(`${TAG}, hypiumParallelTest call, workerNum=${workerNum}, script=${workerScriptUrl}`);
+        console.info(`${TAG} zzzzzz hypiumParallelTest ENTER, workerNum=${workerNum}, script=${workerScriptUrl}`);
+
+        // 阶段 1: 准备 Core 并调用 testsuite() 发现所有 suite
+        const core = Core.getInstance();
+        core.addService('expect', new ExpectExtend({ 'id': 'extend' }));
+        const ohReport = new OhReport({
+            'delegator': abilityDelegator,
+            'abilityDelegatorArguments': abilityDelegatorArguments
+        });
+        SysTestKit.delegator = abilityDelegator;
+        core.addService('report', ohReport);
+        core.init();
+        core.subscribeEvent('spec', ohReport);
+        core.subscribeEvent('suite', ohReport);
+        core.subscribeEvent('task', ohReport);
+        const configService = core.getDefaultService('config');
+        if (abilityDelegatorArguments !== null) {
+            configService.setConfig(configService.translateParams(abilityDelegatorArguments.parameters));
+        }
+        // CLI -s maxConcurrency 优先；仅当 CLI 未提供时才使用函数参数传入的 workerNum
+        if (!configService.maxConcurrency) {
+            configService.maxConcurrency = workerNum;
+        }
+        workerNum = configService.maxConcurrency;
+        // Record workerNum into configService so that runConcurrentSpecs can compute
+        // the it-level pool size as floor(maxConcurrency / workerNum).
+        configService.workerNum = workerNum;
+        // Sub-Worker script URL for it-level concurrency (worker mode only).
+        // Derived from the main parallel Worker script: __parallelWorker → __parallelItWorker
+        configService.itWorkerScriptUrl = workerScriptUrl.replace('__parallelWorker', '__parallelItWorker');
+        // Also cache on Hypium static so createParallelWorkerPromise can forward it
+        Hypium.__itWorkerScriptUrl = configService.itWorkerScriptUrl;
+        console.info(`${TAG}, hypiumParallelTest call, start testsuite`);
+
+        testsuite(); // 注册所有 suite 到 core
+        console.info(`${TAG}, hypiumParallelTest call, end testsuite`);
+
+        // 阶段 2: 收集顶层 suite 描述名，排除 non-parallelizable describe 后 round-robin 分发
+        const suiteService = core.getDefaultService('suite');
+        console.info(`${TAG}, hypiumParallelTest call, end testsuite`);
+        const allSuiteDescs = suiteService.getAllTopLevelSuiteDescs();
+        const nonParallelizableDescs = suiteService.collectTopLevelNonParallelizableSuites(suiteService.rootSuite, configService);
+        // 只把 parallelizable 的 suite 分发到 worker，non-parallelizable suite 留主线程串行执行
+        const parallelSuiteDescs = allSuiteDescs.filter(desc => nonParallelizableDescs.indexOf(desc) === -1);
+        console.info(`${TAG}, discovered ${allSuiteDescs.length} top-level suites: ${JSON.stringify(allSuiteDescs)}, nonParallelizable=${JSON.stringify(nonParallelizableDescs)}, parallel=${JSON.stringify(parallelSuiteDescs)}`);
+        console.info(`${TAG} zzzzzz hypiumParallelTest discovered ${allSuiteDescs.length} top-level suites, nonParallelizableDescs=${JSON.stringify(nonParallelizableDescs)}, parallelSuiteDescs=${JSON.stringify(parallelSuiteDescs)}`);
+
+        if (allSuiteDescs.length === 0) {
+            console.info(`${TAG}, no suites found, finishing`);
+            abilityDelegator.finishTest('parallel test finished (no suites)!!!', 0, () => { });
+            return;
+        }
+        if (parallelSuiteDescs.length === 0) {
+            // 所有 suite 都不可并发，直接主线程串行执行（不能回调 hypiumTest，否则 mode=worker 会死循环）
+            // 注意：suite 级并发关闭，但 it 级并发仍然生效（parallelizable it 走子 Worker）。
+            console.info(`${TAG}, all suites are non-parallelizable, running serially on main thread`);
+            console.info(`${TAG} zzzzzz hypiumParallelTest ALL NON-PARALLELIZABLE → serial execution`);
+            await core.fireEvents('task', 'taskStart');
+            await suiteService.runSerialPhase(suiteService.rootSuite, core);
+            await core.fireEvents('task', 'taskDone');
+            abilityDelegator.finishTest('parallel test finished (all non-parallelizable)!!!', 0, () => { });
+            return;
+        }
+        if (parallelSuiteDescs.length === 1 || workerNum <= 1) {
+            // 退化：只有1个 parallel suite 或 1 个 worker，不再走主线程串行，
+            // 而是启动 1 个 Worker 执行该 suite（保持 worker 模式语义一致）。
+            console.info(`${TAG}, single parallel suite or workerNum<=1, launching 1 worker`);
+            console.info(`${TAG} zzzzzz hypiumParallelTest SINGLE → 1 worker (parallelSuites=${parallelSuiteDescs.length}, workerNum=${workerNum})`);
+            // 实际 Worker 数 = 1，suite 级并发度为 1，it 级并发可用满 maxConcurrency
+            configService.workerNum = 1;
+            await core.fireEvents('task', 'taskStart');
+            // beforeAll 在主线程执行一次（Worker 跳过），用于设置系统级/文件级等可被 Worker 读取的外部状态
+            await Hypium.runBeforeAllOnMainThread(suiteService, parallelSuiteDescs);
+            const startTimeSingle = await SysTestKit.getRealTime();
+            const singleBatch = parallelSuiteDescs;
+            const workerPromise = Hypium.createParallelWorkerPromise(0, singleBatch, abilityDelegator, abilityDelegatorArguments, workerScriptUrl);
+            const results = await Promise.allSettled([workerPromise]);
+            const endTimeSingle = await SysTestKit.getRealTime();
+            let allResults = [];
+            for (const result of results) {
+                if (result.status === 'fulfilled') {
+                    allResults.push(result.value);
+                } else {
+                    console.error(`${TAG}, worker error: ${JSON.stringify(result.reason)}`);
+                }
+            }
+            // afterAll 在主线程执行一次（Worker 跳过）
+            await Hypium.runAfterAllOnMainThread(suiteService, parallelSuiteDescs);
+            // 同步 Worker 的 itItemList 结果到主线程 rootSuite 的 spec 对象，
+            // 使主线程 taskDone 的 getSummary() 能算出正确统计
+            Hypium.applyWorkerResultsToSuite(suiteService, allResults);
+            await Hypium.replayBufferedReports(abilityDelegator, allResults);
+            if (nonParallelizableDescs.length > 0) {
+                ohReport.setParallelMode(false);
+                await suiteService.runSerialPhase(suiteService.rootSuite, core);
+            }
+            // 主线程未直接执行 spec，rootSuite.childSuites 的 duration 均为 0，
+            // 导致 getSummary().duration=0 → taskconsuming=0。
+            // 用 Worker summary 累加 duration；若为 0（父 Worker 仅分发不执行 spec），
+            // 则用主线程实测耗时（worker 启动到完成）兜底。
+            let workerDuration = 0;
+            for (const r of allResults) {
+                workerDuration += (r.summary && r.summary.duration) ? r.summary.duration : 0;
+            }
+            if (workerDuration === 0) {
+                workerDuration = endTimeSingle - startTimeSingle;
+            }
+            Hypium.applyDurationToSuites(suiteService, allResults, workerDuration);
+            await core.fireEvents('task', 'taskDone');
+            abilityDelegator.finishTest('parallel test finished (single worker)!!!', 0, () => { });
+            return;
+        }
+
+        // 计算每个 Worker 负责的 parallel suite 列表（non-parallelizable suite 不分发）
+        const suiteBatches = Hypium.distributeSuites(parallelSuiteDescs, workerNum);
+        for (let i = 0; i < suiteBatches.length; i++) {
+            console.info(`${TAG}, worker_${i} assigned suites: ${JSON.stringify(suiteBatches[i])}`);
+        }
+        console.info(`${TAG} zzzzzz hypiumParallelTest suiteBatches=${JSON.stringify(suiteBatches)}, nonParallelizableDescs=${JSON.stringify(nonParallelizableDescs)}`);
+
+        // 阶段 3: 启动所有 Worker 并发执行
+        // beforeAll 在主线程执行一次（Worker 跳过），用于设置系统级/文件级等可被 Worker 读取的外部状态
+        await Hypium.runBeforeAllOnMainThread(suiteService, parallelSuiteDescs);
+        let startTime = await SysTestKit.getRealTime();
+        let workerPromises = [];
+        for (let i = 0; i < workerNum; i++) {
+            const assignedSuites = suiteBatches[i];
+            if (assignedSuites.length === 0) {
+                // 没有分配到 suite 的 worker 空跑
+                workerPromises.push(Promise.resolve({
+                    currentThreadName: `worker_${i}`,
+                    summary: { total: 0, failure: 0, error: 0, pass: 0, ignore: 0, duration: 0 },
+                    reportBuffer: [],
+                    assignedSuites: []
+                }));
+            } else {
+                workerPromises.push(Hypium.createParallelWorkerPromise(i, assignedSuites, abilityDelegator, abilityDelegatorArguments, workerScriptUrl));
+            }
+        }
+        console.info(`${TAG} zzzzzz hypiumParallelTest all ${workerNum} worker promises created`);
+
+        // 阶段 4: 等待所有 Worker 完成
+        try {
+            const results = await Promise.allSettled(workerPromises);
+            console.info(`${TAG}, all workers completed`);
+            console.info(`${TAG} zzzzzz hypiumParallelTest ALL WORKERS COMPLETED, results=${results.length}`);
+            let allResults = [];
+            for (const result of results) {
+                if (result.status === 'fulfilled') {
+                    allResults.push(result.value);
+                } else {
+                    console.error(`${TAG}, worker error: ${JSON.stringify(result.reason)}`);
+                }
+            }
+            console.info(`${TAG} zzzzzz hypiumParallelTest fulfilled count=${allResults.length}`);
+
+            // afterAll 在主线程执行一次（Worker 跳过）
+            await Hypium.runAfterAllOnMainThread(suiteService, parallelSuiteDescs);
+
+            // 同步 Worker 的 itItemList 结果到主线程 rootSuite 的 spec 对象，
+            // 使主线程 taskDone 的 getSummary() 能算出正确统计
+            Hypium.applyWorkerResultsToSuite(suiteService, allResults);
+
+            // 阶段 5: 主线程按 suite 顺序回放所有 Worker 的缓冲报告
+            console.info(`${TAG} zzzzzz hypiumParallelTest → replayBufferedReports START`);
+            await Hypium.replayBufferedReports(abilityDelegator, allResults);
+            console.info(`${TAG} zzzzzz hypiumParallelTest → replayBufferedReports DONE`);
+
+            // 阶段 5.5: 主线程串行执行 non-parallelizable describe（worker 不执行 non-parallelizable suite）
+            if (nonParallelizableDescs.length > 0) {
+                console.info(`${TAG} zzzzzz hypiumParallelTest → runSerialPhase START, nonParallelizableDescs=${JSON.stringify(nonParallelizableDescs)}`);
+                // 关闭并行缓冲模式，让 non-parallelizable suite 的报告直接输出到 delegator
+                ohReport.setParallelMode(false);
+                await suiteService.runSerialPhase(suiteService.rootSuite, core);
+                console.info(`${TAG} zzzzzz hypiumParallelTest → runSerialPhase DONE`);
+            }
+
+            // 阶段 6: 汇总并输出最终结果（worker 结果 + non-parallelizable 段结果）
+            const finalSummary = Hypium.aggregateParallelSummary(allResults);
+            // 合并 non-parallelizable 段主线程执行的结果
+            if (nonParallelizableDescs.length > 0) {
+                // 临时将 assignedSuites 设为 nonParallelizableDescs，让 getSummary 只统计 non-parallelizable suite
+                // 避免把主线程 rootSuite 中 worker 已执行的 spec（被标记为 skip）重复计入
+                const origAssigned = configService.assignedSuites;
+                const origExecuteMode = configService.executeMode;
+                configService.assignedSuites = nonParallelizableDescs;
+                configService.executeMode = 'worker';
+                const nonParallelizableSummary = suiteService.getSummary();
+                configService.assignedSuites = origAssigned;
+                configService.executeMode = origExecuteMode;
+                console.info(`${TAG} zzzzzz hypiumParallelTest nonParallelizableSummary=${JSON.stringify(nonParallelizableSummary)}`);
+                finalSummary.total += nonParallelizableSummary.total;
+                finalSummary.failure += nonParallelizableSummary.failure;
+                finalSummary.error += nonParallelizableSummary.error;
+                finalSummary.pass += nonParallelizableSummary.pass;
+                finalSummary.ignore += nonParallelizableSummary.ignore;
+                finalSummary.duration += nonParallelizableSummary.duration;
+            }
+            console.info(`${TAG} zzzzzz hypiumParallelTest finalSummary=${JSON.stringify(finalSummary)}`);
+            let endTime = await SysTestKit.getRealTime();
+            const taskConsuming = endTime - startTime;
+            const hasFailure = finalSummary.failure > 0 || finalSummary.error > 0;
+            let message =
+                `\n${PrintTag.OHOS_REPORT_RESULT}: stream=Tests run: ` + finalSummary.total +
+                ', Failure: ' + finalSummary.failure +
+                ', Error: ' + finalSummary.error +
+                ', Pass: ' + finalSummary.pass +
+                ', Ignore: ' + finalSummary.ignore +
+                '\n' + `${PrintTag.OHOS_REPORT_CODE}: ` + (hasFailure ? -1 : 0) +
+                '\n' + `${PrintTag.OHOS_REPORT_STATUS}: taskconsuming=` + taskConsuming + '\n';
+            console.info(`${message}`);
+            abilityDelegator.printSync(message);
+            console.info(`${TAG}, [end] parallel test`);
+            console.info(`${TAG} zzzzzz hypiumParallelTest EXIT → finishTest`);
+            abilityDelegator.finishTest('parallel test finished!!!', 0, () => { });
+        } catch (e) {
+            console.error(`${TAG}, parallel test error: ${JSON.stringify(e)}`);
+            abilityDelegator.finishTest('parallel test error finished!!!', 0, () => { });
+        }
+    }
+
+
+    /**
+     * Round-robin 分发 suite 列表到 workerNum 个 Worker
+     * worker i 获得 suites[i], suites[i+workerNum], suites[i+2*workerNum], ...
+     */
+    static distributeSuites(allSuiteDescs, workerNum) {
+        const batches = [];
+        for (let i = 0; i < workerNum; i++) {
+            batches.push([]);
+        }
+        for (let idx = 0; idx < allSuiteDescs.length; idx++) {
+            batches[idx % workerNum].push(allSuiteDescs[idx]);
+        }
+        return batches;
+    }
+
+    /**
+     * 创建单个并行 Worker 的 Promise
+     * Worker 脚本由用户提供，需 import testsuite 并调用 hypiumParallelWorkerTest
+     */
+    static createParallelWorkerPromise(workerIdx, assignedSuites, abilityDelegator, abilityDelegatorArguments, workerScriptUrl) {
+        return new Promise((resolve, reject) => {
+            const workerName = `parallel_worker_${workerIdx}`;
+            console.info(`${TAG}, createParallelWorkerPromise ${workerName}, assigned=${JSON.stringify(assignedSuites)}`);
+            console.info(`${TAG} zzzzzz createParallelWorkerPromise ${workerName}, assigned=${JSON.stringify(assignedSuites)}`);
+
+            const workerInstance = new worker.ThreadWorker(workerScriptUrl, { name: workerName });
+
+            workerInstance.onmessage = function (e) {
+                console.info(`${TAG}, receive data from ${workerName}: ${JSON.stringify(e.data)}`);
+                console.info(`${TAG} zzzzzz createParallelWorkerPromise ${workerName} ONMESSAGE, summary=${JSON.stringify(e.data?.summary)}`);
+                resolve(e.data);
+                workerInstance.terminate();
+            };
+            workerInstance.onerror = function (e) {
+                console.error(`${TAG}, worker error ${workerName}: ${JSON.stringify(e)}`);
+                console.error(`${TAG} zzzzzz createParallelWorkerPromise ${workerName} ONERROR: ${JSON.stringify(e)}`);
+                reject(e);
+                workerInstance.terminate();
+            };
+            workerInstance.onmessageerror = function (e) {
+                console.error(`${TAG}, worker message error ${workerName}: ${JSON.stringify(e)}`);
+                console.error(`${TAG} zzzzzz createParallelWorkerPromise ${workerName} ONMESSAGEERROR: ${JSON.stringify(e)}`);
+                reject(e);
+                workerInstance.terminate();
+            };
+
+            // 向 Worker 发送初始化参数（只传可序列化的纯数据，不传 AbilityDelegator 等 native 对象）
+            // Worker 端在顶层自行通过 abilityDelegatorRegistry.getAbilityDelegator() 获取 delegator
+            workerInstance.postMessage({
+                assignedSuites: assignedSuites,
+                abilityDelegatorArguments: abilityDelegatorArguments,
+                parameters: (abilityDelegatorArguments && abilityDelegatorArguments.parameters) ? abilityDelegatorArguments.parameters : {},
+                itWorkerScriptUrl: Hypium.__itWorkerScriptUrl || null
+            });
+            console.info(`${TAG} zzzzzz createParallelWorkerPromise ${workerName} postMessage SENT`);
+        });
+    }
+
+    /**
+     * 并行 Worker 端的执行入口（Worker 脚本中调用）
+     * 与 hypiumWorkerTest 的区别：支持 assignedSuites 过滤 + 并行缓冲报告
+     *
+     * 历史方案模式：Worker 顶层自行调用 abilityDelegatorRegistry.getAbilityDelegator() / getArguments()
+     *              获取 delegator（worker 线程属于当前 ability，拿到的 delegator 是同一 IPC 代理），
+     *              不依赖 postMessage 传 delegator（native 对象不可 structured clone）。
+     *
+     * 示例 Worker 脚本（参考 entry/src/ohosTest/ets/worker/Worker.ets）：
+     *   import { abilityDelegatorRegistry } from '@kit.TestKit';
+     *   import { Hypium } from '@ohos/hypium';
+     *   import testsuite from '../test/List.test';
+     *
+     *   let abilityDelegator = abilityDelegatorRegistry.getAbilityDelegator();
+     *   let abilityDelegatorArguments = abilityDelegatorRegistry.getArguments();
+     *   const workerPort = worker.workerPort;
+     *   workerPort.onmessage = function(e) {
+     *       Hypium.hypiumParallelWorkerTest(abilityDelegator,
+     *           abilityDelegatorArguments, testsuite, workerPort,
+     *           e.data.assignedSuites);
+     *   };
+     */
+    static hypiumParallelWorkerTest(abilityDelegator, abilityDelegatorArguments, testsuite, workerPort, assignedSuites, itWorkerScriptUrl) {
+        console.info(`${TAG}, hypiumParallelWorkerTest call, worker=${workerPort.name}, assigned=${JSON.stringify(assignedSuites)}`);
+        console.info(`${TAG} zzzzzz hypiumParallelWorkerTest ENTER, worker=${workerPort.name}, assigned=${JSON.stringify(assignedSuites)}`);
+        SysTestKit.workerPort = workerPort;
+
+        const core = Core.getInstance();
+        const expectExtend = new ExpectExtend({ 'id': 'extend' });
+        const ohReport = new OhReport({
+            'delegator': abilityDelegator,
+            'abilityDelegatorArguments': abilityDelegatorArguments
+        });
+        SysTestKit.delegator = abilityDelegator;
+        core.addService('expect', expectExtend);
+        core.init();
+        // 在 core.init() 之后注册 ohReport，覆盖默认 ReportService，
+        // 使 getDefaultService('report') 返回 ohReport（含 isParallelWorker/reportBuffer 等并行字段）。
+        // 注意：core.init() 内部只对已注册的 service 调用 init()，ohReport 在 init() 之后才注册，
+        // 所以必须手动调用 ohReport.init(core)，否则 ohReport.suiteService/specService 为 undefined，
+        // suiteStart/specStart 会抛 TypeError 导致 Worker 卡死。
+        core.addService('report', ohReport);
+        ohReport.init(core);
+        core.subscribeEvent('spec', ohReport);
+        core.subscribeEvent('suite', ohReport);
+        core.subscribeEvent('task', ohReport);
+
+        const configService = core.getDefaultService('config');
+        if (abilityDelegatorArguments !== null) {
+            let testParameters = configService.translateParams(abilityDelegatorArguments.parameters);
+            configService.setConfig(testParameters);
+        }
+        // 防御性兜底：子 Worker 场景下 abilityDelegatorArguments 可能未传入 timeout，
+        // configService.timeout 保持初始值 null，processFunc 中 +(null) 会得到 0，
+        // 导致 setTimeout(fn, 0) 立即触发 "execute timeout 0ms"。这里显式补默认值。
+        if (configService.timeout === undefined || configService.timeout === null) {
+            configService.timeout = 5000;
+        }
+        // 设置 worker 执行模式和分配的 suite 列表
+        configService.assignedSuites = assignedSuites;
+        configService.executeMode = 'worker';
+        // Propagate sub-Worker script URL for it-level concurrency
+        configService.itWorkerScriptUrl = itWorkerScriptUrl || null;
+        Hypium.__itWorkerScriptUrl = configService.itWorkerScriptUrl;
+        // OhReport 开启并行缓冲模式
+        ohReport.setParallelMode(true);
+        console.info(`${TAG} zzzzzz hypiumParallelWorkerTest config set, executeMode=${configService.executeMode}, assignedSuites=${JSON.stringify(assignedSuites)}`);
+
+        // 注册所有 suite（Worker 中再次调用 testsuite）
+        testsuite();
+        console.info(`${TAG} zzzzzz hypiumParallelWorkerTest testsuite() done`);
+
+        // 执行（仅 assignedSuites 中的 suite 会被执行）
+        core.execute(abilityDelegator);
+        console.info(`${TAG} zzzzzz hypiumParallelWorkerTest core.execute() returned`);
+    }
+
+    /**
+     * 创建 it 级子 Worker 的 Promise（worker 模式下 it 级并发）
+     * 每个并发 it 启动一个子 Worker，子 Worker 只执行 assignedSuites + assignedSpecs 指定的单个 it
+     * 子 Worker 内重新注册 testsuite()，通过 assignedSpecs 过滤只保留目标 it
+     */
+    static createParallelItWorkerPromise(workerIdx, suiteDesc, specDesc, abilityDelegatorArguments, itWorkerScriptUrl) {
+        return new Promise((resolve, reject) => {
+            const workerName = `parallel_it_worker_${workerIdx}`;
+            console.info(`${TAG}, createParallelItWorkerPromise ${workerName}, suite=${suiteDesc}, spec=${specDesc}`);
+            console.info(`${TAG} zzzzzz createParallelItWorkerPromise ${workerName}, suite=${suiteDesc}, spec=${specDesc}, script=${itWorkerScriptUrl}`);
+
+            const workerInstance = new worker.ThreadWorker(itWorkerScriptUrl, { name: workerName });
+
+            workerInstance.onmessage = function (e) {
+                console.info(`${TAG}, receive data from ${workerName}: ${JSON.stringify(e.data)}`);
+                console.info(`${TAG} zzzzzz createParallelItWorkerPromise ${workerName} ONMESSAGE, summary=${JSON.stringify(e.data?.summary)}`);
+                resolve(e.data);
+                workerInstance.terminate();
+            };
+            workerInstance.onerror = function (e) {
+                console.error(`${TAG}, it-worker error ${workerName}: ${JSON.stringify(e)}`);
+                console.error(`${TAG} zzzzzz createParallelItWorkerPromise ${workerName} ONERROR: ${JSON.stringify(e)}`);
+                reject(e);
+                workerInstance.terminate();
+            };
+            workerInstance.onmessageerror = function (e) {
+                console.error(`${TAG}, it-worker message error ${workerName}: ${JSON.stringify(e)}`);
+                reject(e);
+                workerInstance.terminate();
+            };
+
+            // 向子 Worker 发送初始化参数（纯数据，无 native 对象）
+            workerInstance.postMessage({
+                assignedSuites: [suiteDesc],
+                assignedSpecs: [specDesc],
+                abilityDelegatorArguments: abilityDelegatorArguments,
+                itWorkerScriptUrl: itWorkerScriptUrl
+            });
+            console.info(`${TAG} zzzzzz createParallelItWorkerPromise ${workerName} postMessage SENT`);
+        });
+    }
+
+    /**
+     * it 级子 Worker 端的执行入口（子 Worker 脚本中调用）
+     * 与 hypiumParallelWorkerTest 的区别：额外支持 assignedSpecs 过滤，只执行单个 it
+     * 子 Worker 内重新调用 testsuite() 注册所有 suite，但通过 assignedSuites + assignedSpecs
+     * 双重过滤，最终只执行指定的单个 spec（含完整 hook 链）
+     */
+    static hypiumParallelItWorkerTest(abilityDelegator, abilityDelegatorArguments, testsuite, workerPort, assignedSuites, assignedSpecs, itWorkerScriptUrl) {
+        console.info(`${TAG}, hypiumParallelItWorkerTest call, worker=${workerPort.name}, suites=${JSON.stringify(assignedSuites)}, specs=${JSON.stringify(assignedSpecs)}`);
+        console.info(`${TAG} zzzzzz hypiumParallelItWorkerTest ENTER, worker=${workerPort.name}, suites=${JSON.stringify(assignedSuites)}, specs=${JSON.stringify(assignedSpecs)}`);
+        SysTestKit.workerPort = workerPort;
+
+        const core = Core.getInstance();
+        const expectExtend = new ExpectExtend({ 'id': 'extend' });
+        const ohReport = new OhReport({
+            'delegator': abilityDelegator,
+            'abilityDelegatorArguments': abilityDelegatorArguments
+        });
+        SysTestKit.delegator = abilityDelegator;
+        core.addService('expect', expectExtend);
+        core.init();
+        // 在 core.init() 之后注册 ohReport，覆盖默认 ReportService，
+        // 使 getDefaultService('report') 返回 ohReport（含 isParallelWorker/reportBuffer 等并行字段）。
+        // 注意：core.init() 内部只对已注册的 service 调用 init()，ohReport 在 init() 之后才注册，
+        // 所以必须手动调用 ohReport.init(core)，否则 ohReport.suiteService/specService 为 undefined，
+        // suiteStart/specStart 会抛 TypeError 导致 Worker 卡死。
+        core.addService('report', ohReport);
+        ohReport.init(core);
+        core.subscribeEvent('spec', ohReport);
+        core.subscribeEvent('suite', ohReport);
+        core.subscribeEvent('task', ohReport);
+
+        const configService = core.getDefaultService('config');
+        if (abilityDelegatorArguments !== null) {
+            let testParameters = configService.translateParams(abilityDelegatorArguments.parameters);
+            configService.setConfig(testParameters);
+        }
+        // 防御性兜底：子 Worker 场景下 abilityDelegatorArguments 可能未传入 timeout，
+        // configService.timeout 保持初始值 null，processFunc 中 +(null) 会得到 0，
+        // 导致 setTimeout(fn, 0) 立即触发 "execute timeout 0ms"。这里显式补默认值。
+        if (configService.timeout === undefined || configService.timeout === null) {
+            configService.timeout = 5000;
+        }
+        // 设置 worker 执行模式 + assignedSuites + assignedSpecs（双重过滤）
+        configService.assignedSuites = assignedSuites;
+        configService.assignedSpecs = assignedSpecs;
+        // CRITICAL: sub-Worker must execute in serial mode to avoid infinite recursion.
+        // The it-level concurrency dispatch (runConcurrentSpecsViaWorker) only runs in
+        // 'worker' mode; if we keep executeMode='worker' here, the assigned spec (which
+        // has isParallelizable=true) would be grouped into concurrentSpecs and trigger another
+        // round of sub-Worker spawning, causing infinite recursion. By forcing 'serial',
+        // the spec is grouped into serialSpecs and executed directly with the full hook
+        // chain (beforeAll/beforeEach/afterEach/afterAll).
+        configService.executeMode = 'serial';
+        configService.itWorkerScriptUrl = itWorkerScriptUrl || null;
+        Hypium.__itWorkerScriptUrl = configService.itWorkerScriptUrl;
+        // OhReport 开启并行缓冲模式
+        ohReport.setParallelMode(true);
+        console.info(`${TAG} zzzzzz hypiumParallelItWorkerTest config set, executeMode=${configService.executeMode}, assignedSuites=${JSON.stringify(assignedSuites)}, assignedSpecs=${JSON.stringify(assignedSpecs)}`);
+
+        // 注册所有 suite（Worker 中再次调用 testsuite），assignedSpecs 过滤只保留目标 it
+        testsuite();
+        console.info(`${TAG} zzzzzz hypiumParallelItWorkerTest testsuite() done`);
+
+        // 执行（仅 assignedSuites + assignedSpecs 指定的 spec 会被执行）
+        core.execute(abilityDelegator);
+        console.info(`${TAG} zzzzzz hypiumParallelItWorkerTest core.execute() returned`);
+    }
+
+
+    /**
+     * 主线程回放所有 Worker 缓冲的报告
+     * 各 Worker 的 suite 不重叠（round-robin 分发），按各 Worker 的缓冲顺序输出即可
+     */
+    static async replayBufferedReports(abilityDelegator, allResults) {
+        console.info(`${TAG} zzzzzz replayBufferedReports ENTER, allResults=${allResults.length}`);
+        for (const result of allResults) {
+            const reportBuffer = result.reportBuffer || [];
+            console.info(`${TAG} zzzzzz replayBufferedReports worker=${result.currentThreadName}, bufferEntries=${reportBuffer.length}`);
+            for (const entry of reportBuffer) {
+                // taskDone 条目包含 OHOS_REPORT_RESULT/OHOS_REPORT_CODE/OHOS_REPORT_STATUS 汇总信息，
+                // 主线程（hypiumParallelTest）会基于 allResults 自行计算并打印最终汇总，
+                // 此处回放 taskDone 会导致 OHOS_REPORT_RESULT 打印两遍，因此跳过。
+                if (entry.type === 'taskDone') {
+                    console.info(`${TAG} zzzzzz replayBufferedReports SKIP taskDone entry (main thread will print final summary)`);
+                    continue;
+                }
+                console.info(`${TAG} zzzzzz replayBufferedReports REPLAY entry type=${entry.type}, suiteDesc=${entry.suiteDesc || ''}, msgs=${entry.messages?.length || 0}`);
+                for (const msg of entry.messages) {
+                    abilityDelegator.printSync(msg);
+                }
+            }
+        }
+        console.info(`${TAG} zzzzzz replayBufferedReports EXIT`);
+    }
+
+    /**
+     * 将 Worker 返回的 itItemList 结果回写到主线程 rootSuite 的 spec 对象，
+     * 使主线程 getSummary() 能算出正确的 pass/failure/error 统计。
+     * itItemList[].description 格式为 "suiteDesc#specDesc"，result: 0=pass, -1=error, -2=fail, -3=未执行。
+     */
+    static applyWorkerResultsToSuite(suiteService, allResults) {
+        const rootSuite = suiteService.rootSuite;
+        for (const result of allResults) {
+            const itItemList = (result.summary && result.summary.itItemList) ? result.summary.itItemList : [];
+            for (const itInfo of itItemList) {
+                const desc = itInfo.description || '';
+                const hashIdx = desc.indexOf('#');
+                if (hashIdx === -1) continue;
+                const suiteDesc = desc.substring(0, hashIdx);
+                const specDesc = desc.substring(hashIdx + 1);
+                const suiteItem = Hypium.findSuiteByDesc(rootSuite, suiteDesc);
+                if (!suiteItem) {
+                    console.info(`${TAG} zzzzzz applyWorkerResultsToSuite: suite "${suiteDesc}" not found in rootSuite`);
+                    continue;
+                }
+                const specItem = suiteItem.specs.find(s => s.description === specDesc);
+                if (!specItem) {
+                    console.info(`${TAG} zzzzzz applyWorkerResultsToSuite: spec "${specDesc}" not found in suite "${suiteDesc}"`);
+                    continue;
+                }
+                const r = itInfo.result;
+                if (r === -1) {
+                    specItem.error = new Error(`spec "${desc}" errored in worker`);
+                    specItem.fail = undefined;
+                    specItem.isSkip = false;
+                } else if (r === -2) {
+                    specItem.fail = new Error(`spec "${desc}" failed in worker`);
+                    specItem.error = undefined;
+                    specItem.isSkip = false;
+                } else if (r === 0) {
+                    specItem.pass = true;
+                    specItem.fail = undefined;
+                    specItem.error = undefined;
+                    specItem.isSkip = false;
+                }
+                specItem.setResult();
+                console.info(`${TAG} zzzzzz applyWorkerResultsToSuite: synced "${desc}" result=${r}`);
+            }
+        }
+    }
+
+    /**
+     * 把 Worker 执行耗时同步到主线程 rootSuite 对应的 childSuite.duration，
+     * 使主线程 getSummary()（traversalResults 遍历 childSuite 时 obj.duration += suite.duration）
+     * 能算出非 0 的 taskconsuming。
+     *
+     * 策略：
+     *   1. 优先使用各 Worker summary.duration 累加值；
+     *   2. 若 Worker summary.duration 全为 0（父 Worker 仅分发不执行 spec），则用主线程实测
+     *      elapsedDuration 兜底，按各 Worker assignedSuites 数量比例分摊到对应 childSuite。
+     *
+     * @param suiteService - 主线程 SuiteService
+     * @param allResults - 各 Worker 返回的 result 数组
+     * @param elapsedDuration - 主线程实测总耗时（worker 启动到完成），仅当 Worker duration 全 0 时使用
+     */
+    static applyDurationToSuites(suiteService, allResults, elapsedDuration) {
+        const rootSuite = suiteService.rootSuite;
+        let workerDurationSum = 0;
+        for (const r of allResults) {
+            workerDurationSum += (r.summary && r.summary.duration) ? r.summary.duration : 0;
+        }
+        console.info(`${TAG} zzzzzz applyDurationToSuites: workerDurationSum=${workerDurationSum}, elapsedDuration=${elapsedDuration}`);
+        if (workerDurationSum > 0) {
+            // 各 Worker summary.duration 已经是该 Worker 执行 assignedSuites 的总耗时，
+            // 直接加到该 Worker 分配到的 childSuite 上（每个 childSuite 只会被一个 Worker 执行）
+            for (const r of allResults) {
+                const assignedSuites = r.assignedSuites || [];
+                const dur = (r.summary && r.summary.duration) ? r.summary.duration : 0;
+                for (const suiteDesc of assignedSuites) {
+                    const suiteItem = Hypium.findSuiteByDesc(rootSuite, suiteDesc);
+                    if (suiteItem) {
+                        suiteItem.duration = (suiteItem.duration || 0) + dur;
+                        console.info(`${TAG} zzzzzz applyDurationToSuites: suite "${suiteDesc}" duration += ${dur} → ${suiteItem.duration}`);
+                    }
+                }
+            }
+        } else if (elapsedDuration > 0) {
+            // 父 Worker 仅分发，summary.duration=0，用主线程实测耗时按 assignedSuites 数量均摊
+            let totalAssigned = 0;
+            for (const r of allResults) {
+                totalAssigned += (r.assignedSuites || []).length;
+            }
+            if (totalAssigned === 0) totalAssigned = 1;
+            for (const r of allResults) {
+                const assignedSuites = r.assignedSuites || [];
+                const share = Math.floor(elapsedDuration * assignedSuites.length / totalAssigned);
+                for (const suiteDesc of assignedSuites) {
+                    const suiteItem = Hypium.findSuiteByDesc(rootSuite, suiteDesc);
+                    if (suiteItem) {
+                        suiteItem.duration = (suiteItem.duration || 0) + share;
+                        console.info(`${TAG} zzzzzz applyDurationToSuites: suite "${suiteDesc}" duration += ${share} (elapsed share) → ${suiteItem.duration}`);
+                    }
+                }
+            }
+        }
+    }
+
+    static findSuiteByDesc(rootSuite, desc) {
+        if (rootSuite.description === desc) return rootSuite;
+        if (rootSuite.childSuites) {
+            for (const child of rootSuite.childSuites) {
+                const found = Hypium.findSuiteByDesc(child, desc);
+                if (found) return found;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 在主线程为指定 parallel suite 列表各执行一次 beforeAll。
+     * Worker 线程的 asyncRun 会跳过 beforeAll，保证 beforeAll 只在主线程执行一次。
+     * 适用于设置系统级/文件级等可被各 Worker 读取的外部状态。
+     */
+    static async runBeforeAllOnMainThread(suiteService, parallelSuiteDescs) {
+        console.info(`${TAG} zzzzzz runBeforeAllOnMainThread ENTER, suites=${JSON.stringify(parallelSuiteDescs)}`);
+        for (const suiteDesc of parallelSuiteDescs) {
+            const suiteItem = Hypium.findSuiteByDesc(suiteService.rootSuite, suiteDesc);
+            if (!suiteItem) {
+                console.info(`${TAG} zzzzzz runBeforeAllOnMainThread: suite "${suiteDesc}" not found, skip`);
+                continue;
+            }
+            if (suiteItem.beforeAll && suiteItem.beforeAll.length > 0) {
+                console.info(`${TAG} zzzzzz runBeforeAllOnMainThread: suite "${suiteDesc}" run ${suiteItem.beforeAll.length} beforeAll hooks`);
+                try {
+                    await suiteItem.runAsyncHookFunc('beforeAll');
+                } catch (error) {
+                    console.error(`${TAG} runBeforeAllOnMainThread error in suite "${suiteDesc}": ${error?.stack}`);
+                    suiteItem.hookError = error;
+                }
+            }
+        }
+        console.info(`${TAG} zzzzzz runBeforeAllOnMainThread EXIT`);
+    }
+
+    /**
+     * 在主线程为指定 parallel suite 列表各执行一次 afterAll。
+     * Worker 线程的 asyncRun 会跳过 afterAll，保证 afterAll 只在主线程执行一次。
+     */
+    static async runAfterAllOnMainThread(suiteService, parallelSuiteDescs) {
+        console.info(`${TAG} zzzzzz runAfterAllOnMainThread ENTER, suites=${JSON.stringify(parallelSuiteDescs)}`);
+        for (const suiteDesc of parallelSuiteDescs) {
+            const suiteItem = Hypium.findSuiteByDesc(suiteService.rootSuite, suiteDesc);
+            if (!suiteItem) {
+                console.info(`${TAG} zzzzzz runAfterAllOnMainThread: suite "${suiteDesc}" not found, skip`);
+                continue;
+            }
+            if (suiteItem.afterAll && suiteItem.afterAll.length > 0) {
+                console.info(`${TAG} zzzzzz runAfterAllOnMainThread: suite "${suiteDesc}" run ${suiteItem.afterAll.length} afterAll hooks`);
+                try {
+                    await suiteItem.runAsyncHookFunc('afterAll');
+                } catch (error) {
+                    console.error(`${TAG} runAfterAllOnMainThread error in suite "${suiteDesc}": ${error?.stack}`);
+                }
+            }
+        }
+        console.info(`${TAG} zzzzzz runAfterAllOnMainThread EXIT`);
+    }
+
+    /**
+     * 汇总所有 Worker 的 summary 结果
+     */
+    static aggregateParallelSummary(allResults) {
+        const summary = { total: 0, failure: 0, error: 0, pass: 0, ignore: 0, duration: 0 };
+        for (const result of allResults) {
+            const s = result.summary || {};
+            summary.total += s.total || 0;
+            summary.failure += s.failure || 0;
+            summary.error += s.error || 0;
+            summary.pass += s.pass || 0;
+            summary.ignore += s.ignore || 0;
+            summary.duration += s.duration || 0;
+        }
+        console.info(`${TAG} zzzzzz aggregateParallelSummary result=${JSON.stringify(summary)}`);
+        return summary;
+    }
+
     static async hypiumInitWorkers(abilityDelegator, scriptURL, workerNum = 8, params) {
         console.info(`${TAG}, hypiumInitWorkers call,${scriptURL}`);
         let workerPromiseArray = [];
