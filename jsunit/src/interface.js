@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
+// modify
 import Core from './core';
 
 const core = Core.getInstance();

@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
+// modify
 import { ClassFilter, NotClassFilter, SuiteAndItNameFilter, TestTypesFilter, NestFilter } from './Filter';
 import { TAG, TESTTYPE, LEVEL, SIZE, KEYSET } from '../../Constant';
 const STRESS_RULE = /^[1-9]\d*$/;
