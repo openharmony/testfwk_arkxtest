@@ -70,8 +70,7 @@ namespace OHOS::uitest {
         return true;
     }
 
-    void UiDriver::UpdateUIWindows(ApiCallErr &error, int32_t targetDisplay,
-        bool skipWaitForUiSteady, bool needAbilityInfo)
+    void UiDriver::UpdateUIWindows(ApiCallErr &error, const WindowQueryOption &option)
     {
         visitWidgets_.clear();
         targetWidgetsIndex_.clear();
@@ -80,8 +79,7 @@ namespace OHOS::uitest {
             return;
         }
         std::map<int32_t, vector<Window>> currentDisplayAndWindowCacheMap;
-        uiController_->GetUiWindows(currentDisplayAndWindowCacheMap, targetDisplay,
-            skipWaitForUiSteady, needAbilityInfo);
+        uiController_->GetUiWindows(currentDisplayAndWindowCacheMap, option);
         if (currentDisplayAndWindowCacheMap.empty()) {
             LOG_E("Get Windows Failed");
             error = ApiCallErr(ERR_INTERNAL, "Get window nodes failed");
@@ -111,6 +109,31 @@ namespace OHOS::uitest {
         }
     }
 
+    static bool IsWindowSkippedForDump(const DumpOption &option, const WindowCacheModel &winCache)
+    {
+        if (option.bundleName_ != "" && winCache.window_.bundleName_ != option.bundleName_) {
+            LOG_D("skip window(%{public}s), it is not target window %{public}s",
+                winCache.window_.bundleName_.data(), option.bundleName_.data());
+            return true;
+        }
+        if (option.windowId_ != "" && winCache.window_.id_ != atoi(option.windowId_.c_str())) {
+            LOG_D("skip window(%{public}d), it is not target window %{public}s",
+                winCache.window_.id_, option.windowId_.data());
+            return true;
+        }
+        return false;
+    }
+
+    static void LogSkippedEmptyWindow(const DumpOption &option, const WindowCacheModel &winCache)
+    {
+        if (option.includeCovered_ && winCache.window_.isCovered_) {
+            LOG_D("Covered window %{public}s has no visible node, skip it",
+                  winCache.window_.bundleName_.data());
+        } else {
+            LOG_E("Window %{public}s has no node, skip it", winCache.window_.bundleName_.data());
+        }
+    }
+
     void UiDriver::DumpWindowsInfo(const DumpOption &option, Rect& mergeBounds, nlohmann::json& childDom)
     {
         std::vector<WidgetMatchModel> emptyMatcher;
@@ -123,14 +146,7 @@ namespace OHOS::uitest {
         }
         auto &windowCacheVec = dm->second;
         for (auto &winCache : windowCacheVec) {
-            if (option.bundleName_ != "" && winCache.window_.bundleName_ != option.bundleName_) {
-                LOG_D("skip window(%{public}s), it is not target window %{public}s",
-                    winCache.window_.bundleName_.data(), option.bundleName_.data());
-                continue;
-            }
-            if (option.windowId_ != "" && winCache.window_.id_ != atoi(option.windowId_.c_str())) {
-                LOG_D("skip window(%{public}d), it is not target window %{public}s",
-                    winCache.window_.id_, option.windowId_.data());
+            if (IsWindowSkippedForDump(option, winCache)) {
                 continue;
             }
             visitWidgets_.clear();
@@ -146,7 +162,7 @@ namespace OHOS::uitest {
                                        option);
             nlohmann::json child = nlohmann::json();
             if (visitWidgets_.empty()) {
-                LOG_E("Window %{public}s has no node, skip it", winCache.window_.bundleName_.data());
+                LogSkippedEmptyWindow(option, winCache);
                 continue;
             } else {
                 DumpHandler::DumpWindowInfoToJson(option, visitWidgets_, child);
@@ -154,6 +170,9 @@ namespace OHOS::uitest {
             child["attributes"]["abilityName"] = winCache.window_.abilityName_;
             child["attributes"]["bundleName"] = winCache.window_.bundleName_;
             child["attributes"]["pagePath"] = winCache.window_.pagePath_;
+            if (option.includeCovered_) {
+                child["attributes"]["covered"] = winCache.window_.isCovered_ ? "true" : "false";
+            }
             childDom.emplace_back(child);
             mergeBounds.left_ = std::min(mergeBounds.left_, winCache.window_.bounds_.left_);
             mergeBounds.top_ = std::min(mergeBounds.top_, winCache.window_.bounds_.top_);
@@ -162,10 +181,39 @@ namespace OHOS::uitest {
         }
     }
 
+    void UiDriver::AttachExternDumpAttrs(const DumpOption &option, nlohmann::json &out)
+    {
+        map<int32_t, string_view> elementTrees;
+        vector<char *> buffers;
+        auto dm = displayToWindowCacheMap_.find(option.displayId_);
+        if (dm == displayToWindowCacheMap_.end()) {
+            return;
+        }
+        auto &windowCacheVec = dm->second;
+        for (auto &winCache : windowCacheVec) {
+            char *buffer = nullptr;
+            size_t len = 0;
+            uiController_->GetHidumperInfo(to_string(winCache.window_.id_), &buffer, len);
+            if (buffer == nullptr) {
+                continue;
+            }
+            elementTrees.insert(make_pair(winCache.window_.id_, string_view(buffer, len)));
+            buffers.push_back(buffer);
+        }
+        DumpHandler::AddExtraAttrs(out, elementTrees, 0);
+        for (auto &buf : buffers) {
+            delete buf;
+        }
+    }
+
     void UiDriver::DumpUiHierarchy(nlohmann::json &out, DumpOption &option, ApiCallErr &error)
     {
         option.displayId_ = uiController_->GetValidDisplayId(option.displayId_);
-        UpdateUIWindows(error, option.displayId_, false, true);
+        WindowQueryOption queryOption;
+        queryOption.targetDisplay = option.displayId_;
+        queryOption.needAbilityInfo = true;
+        queryOption.includeCovered = option.includeCovered_;
+        UpdateUIWindows(error, queryOption);
         if (error.code_ != NO_ERROR) {
             return;
         }
@@ -193,24 +241,47 @@ namespace OHOS::uitest {
             out["children"] = childDom;
         }
         if (option.addExternAttr_) {
-            map<int32_t, string_view> elementTrees;
-            vector<char *> buffers;
-            auto &windowCacheVec = dm->second;
-            for (auto &winCache : windowCacheVec) {
-                char *buffer = nullptr;
-                size_t len = 0;
-                uiController_->GetHidumperInfo(to_string(winCache.window_.id_), &buffer, len);
-                if (buffer == nullptr) {
-                    continue;
-                }
-                elementTrees.insert(make_pair(winCache.window_.id_, string_view(buffer, len)));
-                buffers.push_back(buffer);
-            }
-            DumpHandler::AddExtraAttrs(out, elementTrees, 0);
-            for (auto &buf : buffers) {
-                delete buf;
-            }
+            AttachExternDumpAttrs(option, out);
         }
+    }
+
+    bool ParseUiLogicalAction(string_view name, UiLogicalAction &action)
+    {
+        if (name == "click") {
+            action = UiLogicalAction::CLICK;
+        } else if (name == "longClick") {
+            action = UiLogicalAction::LONG_CLICK;
+        } else if (name == "scrollForward") {
+            action = UiLogicalAction::SCROLL_FORWARD;
+        } else if (name == "scrollBackward") {
+            action = UiLogicalAction::SCROLL_BACKWARD;
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+    string_view DescribeUiLogicalAction(UiLogicalAction action)
+    {
+        switch (action) {
+            case UiLogicalAction::CLICK:
+                return "click";
+            case UiLogicalAction::LONG_CLICK:
+                return "longClick";
+            case UiLogicalAction::SCROLL_FORWARD:
+                return "scrollForward";
+            case UiLogicalAction::SCROLL_BACKWARD:
+                return "scrollBackward";
+            default:
+                return "unknown";
+        }
+    }
+
+    void UiDriver::ExecuteAccessibilityAction(const UiActionTarget &target, UiLogicalAction action,
+        ApiCallErr &error)
+    {
+        DCHECK(uiController_);
+        uiController_->ExecuteAccessibilityAction(target, action, error);
     }
 
     static unique_ptr<Widget> CloneFreeWidget(const Widget &from, const string &selectDesc)
@@ -280,7 +351,9 @@ namespace OHOS::uitest {
     const Widget *UiDriver::RetrieveWidget(const Widget &widget, ApiCallErr &err, bool updateUi)
     {
         if (updateUi) {
-            UpdateUIWindows(err, widget.GetDisplayId());
+            WindowQueryOption queryOption;
+            queryOption.targetDisplay = widget.GetDisplayId();
+            UpdateUIWindows(err, queryOption);
             if (err.code_ != NO_ERROR) {
                 LOG_E("Retrieve Widget with error %{public}s", err.message_.c_str());
                 return nullptr;
@@ -382,7 +455,10 @@ namespace OHOS::uitest {
             uiController_->WaitForUiSteady(opt.uiSteadyThresholdMs_, opt.waitUiSteadyMaxMs_);
         }
         if (updateUi) {
-            UpdateUIWindows(err, selector.GetDisplayLocator(), skipWaitForUiSteady);
+            WindowQueryOption queryOption;
+            queryOption.targetDisplay = selector.GetDisplayLocator();
+            queryOption.skipWaitForUiSteady = skipWaitForUiSteady;
+            UpdateUIWindows(err, queryOption);
             if (err.code_ != NO_ERROR) {
                 return;
             }
@@ -418,13 +494,16 @@ namespace OHOS::uitest {
             LOG_W("self node not found by %{public}s", selector.Describe().data());
             return;
         }
+        CollectFoundWidgets(selector, rev);
+    }
+
+    void UiDriver::CollectFoundWidgets(const WidgetSelector &selector, vector<unique_ptr<Widget>> &rev)
+    {
         // covert widgets to images as return value
-        uint32_t index = 0;
         for (auto targetIndex : targetWidgetsIndex_) {
             auto image = CloneFreeWidget(visitWidgets_[targetIndex], selector.Describe());
             // at sometime, more than one widgets are found, add the node index to the description
             rev.emplace_back(move(image));
-            index++;
         }
     }
 
@@ -566,7 +645,7 @@ namespace OHOS::uitest {
 
     unique_ptr<Window> UiDriver::FindWindow(function<bool(const Window &)> matcher, ApiCallErr &err)
     {
-        UpdateUIWindows(err);
+        UpdateUIWindows(err, WindowQueryOption());
         if (err.code_ != NO_ERROR) {
             return nullptr;
         }
@@ -587,7 +666,9 @@ namespace OHOS::uitest {
     {
         const auto winId = window.id_;
         const auto displayId = window.displayId_;
-        UpdateUIWindows(err, displayId);
+        WindowQueryOption queryOption;
+        queryOption.targetDisplay = displayId;
+        UpdateUIWindows(err, queryOption);
         if (err.code_ != NO_ERROR) {
             return nullptr;
         }

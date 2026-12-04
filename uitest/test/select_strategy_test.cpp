@@ -897,3 +897,186 @@ TEST(SelectStrategyTest, findWidgetsInCliperCoveredByWindows)
     ASSERT_EQ(rect1.top_, 80);
     ASSERT_EQ(rect1.bottom_, 90);
 }
+
+TEST(SelectStrategyTest, locateNodeInIncludeCoveredModeKeepsCoveredWidgetVisible)
+{
+    Window w1{12};
+    w1.windowLayer_ = 2;
+    w1.bounds_ = Rect{0, 100, 0, 120};
+    Rect cover(0, 100, 0, 120);
+    w1.invisibleBoundsVec_.emplace_back(cover);
+    WidgetMatchModel sef{UiAttr::TEXT, "Text One", ValueMatchPattern::EQ};
+    std::vector<WidgetMatchModel> myselfMatchers;
+    myselfMatchers.emplace_back(sef);
+    StrategyBuildParam buildParam;
+    buildParam.myselfMatcher = myselfMatchers;
+    std::unique_ptr<SelectStrategy> plainStrategy = SelectStrategy::BuildSelectStrategy(buildParam, true);
+
+    std::unique_ptr<ElementNodeIterator> iterator = nullptr;
+    ConstructIterator(iterator);
+    std::vector<Widget> visits;
+    std::vector<int> targets;
+    DumpOption defaultOption;
+    plainStrategy->LocateNode(w1, *iterator.get(), visits, targets, defaultOption);
+    ASSERT_EQ(targets.size(), 0);
+
+    std::unique_ptr<ElementNodeIterator> iterator2 = nullptr;
+    ConstructIterator(iterator2);
+    std::vector<Widget> visits2;
+    std::vector<int> targets2;
+    DumpOption coveredOption;
+    coveredOption.includeCovered_ = true;
+    plainStrategy->LocateNode(w1, *iterator2.get(), visits2, targets2, coveredOption);
+    ASSERT_EQ(targets2.size(), 2);
+    ASSERT_EQ(visits2[targets2[0]].IsVisible(), true);
+    auto rect0 = visits2[targets2[0]].GetBounds();
+    ASSERT_EQ(rect0.left_, 30);
+    ASSERT_EQ(rect0.right_, 40);
+    ASSERT_EQ(rect0.top_, 10);
+    ASSERT_EQ(rect0.bottom_, 20);
+    auto rect1 = visits2[targets2[1]].GetBounds();
+    ASSERT_EQ(rect1.left_, 40);
+    ASSERT_EQ(rect1.right_, 50);
+    ASSERT_EQ(rect1.top_, 10);
+    ASSERT_EQ(rect1.bottom_, 20);
+}
+
+TEST(SelectStrategyTest, locateNodeInIncludeCoveredModeKeepsWindowBoundsFiltering)
+{
+    Window w1{12};
+    w1.windowLayer_ = 2;
+    w1.bounds_ = Rect{0, 40, 0, 40};
+    WidgetMatchModel sef{UiAttr::TEXT, "Text One", ValueMatchPattern::EQ};
+    std::vector<WidgetMatchModel> myselfMatchers;
+    myselfMatchers.emplace_back(sef);
+    StrategyBuildParam buildParam;
+    buildParam.myselfMatcher = myselfMatchers;
+    std::unique_ptr<SelectStrategy> plainStrategy = SelectStrategy::BuildSelectStrategy(buildParam, true);
+
+    std::unique_ptr<ElementNodeIterator> iterator = nullptr;
+    ConstructIterator(iterator);
+    std::vector<Widget> visits;
+    std::vector<int> targets;
+    DumpOption coveredOption;
+    coveredOption.includeCovered_ = true;
+    plainStrategy->LocateNode(w1, *iterator.get(), visits, targets, coveredOption);
+    ASSERT_EQ(targets.size(), 1);
+    ASSERT_EQ(visits[targets[0]].GetAttr(UiAttr::ACCESSIBILITY_ID), "4");
+    auto rect = visits[targets[0]].GetBounds();
+    ASSERT_EQ(rect.left_, 30);
+    ASSERT_EQ(rect.right_, 40);
+    ASSERT_EQ(rect.top_, 10);
+    ASSERT_EQ(rect.bottom_, 20);
+}
+
+    static std::string BuildCoveredAttrDom()
+    {
+        return R"({"attributes": {"windowId": "12", "componentType": "List", "accessibilityId": "1",
+            "content": "List", "rectInScreen": "0, 100, 0, 120"}, "children": [
+            {"attributes": {"windowId": "12", "componentType": "Text", "accessibilityId": "3",
+            "content": "FullCover", "rectInScreen": "10, 50, 10, 50"}, "children": []},
+            {"attributes": {"windowId": "12", "componentType": "Text", "accessibilityId": "4",
+            "content": "Partial", "rectInScreen": "10, 90, 10, 50"}, "children": []},
+            {"attributes": {"windowId": "12", "componentType": "Text", "accessibilityId": "5",
+            "content": "Clear", "rectInScreen": "60, 90, 60, 110"}, "children": []}]})";
+    }
+
+    static std::unique_ptr<SelectStrategy> BuildTextStrategy(bool wantMulti)
+    {
+        WidgetMatchModel sef{UiAttr::TYPE, "Text", ValueMatchPattern::EQ};
+        std::vector<WidgetMatchModel> myselfMatchers;
+        myselfMatchers.emplace_back(sef);
+        StrategyBuildParam buildParam;
+        buildParam.myselfMatcher = myselfMatchers;
+        return SelectStrategy::BuildSelectStrategy(buildParam, wantMulti);
+    }
+
+TEST(SelectStrategyTest, locateNodeInIncludeCoveredModeEmitsBinaryCoveredAttr)
+{
+    std::unique_ptr<ElementNodeIterator> iterator =
+        MockElementNodeIterator::ConstructIteratorByJson(BuildCoveredAttrDom());
+    Window w1{12};
+    w1.windowLayer_ = 2;
+    w1.bounds_ = Rect{0, 100, 0, 120};
+    w1.invisibleBoundsVec_.emplace_back(Rect{0, 50, 0, 120});
+    std::unique_ptr<SelectStrategy> plainStrategy = BuildTextStrategy(true);
+    std::vector<Widget> visits;
+    std::vector<int> targets;
+    DumpOption coveredExtOption;
+    coveredExtOption.includeCovered_ = true;
+    coveredExtOption.extendedAttrs_ = "covered ";
+    plainStrategy->LocateNode(w1, *iterator.get(), visits, targets, coveredExtOption);
+    ASSERT_EQ(targets.size(), 3);
+    ASSERT_EQ(visits[targets[0]].GetAttr(UiAttr::COVERED), "true");
+    ASSERT_EQ(visits[targets[1]].GetAttr(UiAttr::COVERED), "false");
+    ASSERT_EQ(visits[targets[2]].GetAttr(UiAttr::COVERED), "false");
+}
+
+TEST(SelectStrategyTest, locateNodeInIncludeCoveredModeCoveredAttrNotEmittedWithoutChannel)
+{
+    std::unique_ptr<ElementNodeIterator> iterator =
+        MockElementNodeIterator::ConstructIteratorByJson(BuildCoveredAttrDom());
+    Window w1{12};
+    w1.windowLayer_ = 2;
+    w1.bounds_ = Rect{0, 100, 0, 120};
+    w1.invisibleBoundsVec_.emplace_back(Rect{0, 50, 0, 120});
+    std::unique_ptr<SelectStrategy> plainStrategy = BuildTextStrategy(true);
+    std::vector<Widget> visits;
+    std::vector<int> targets;
+    DumpOption coveredOption;
+    coveredOption.includeCovered_ = true;
+    plainStrategy->LocateNode(w1, *iterator.get(), visits, targets, coveredOption);
+    ASSERT_EQ(targets.size(), 3);
+    for (auto index : targets) {
+        ASSERT_EQ(visits[index].GetAttr(UiAttr::COVERED), "");
+    }
+
+    // default mode: widget-level covered attr is never set
+    std::unique_ptr<ElementNodeIterator> iterator2 =
+        MockElementNodeIterator::ConstructIteratorByJson(BuildCoveredAttrDom());
+    std::vector<Widget> visits2;
+    std::vector<int> targets2;
+    DumpOption defaultExtOption;
+    defaultExtOption.extendedAttrs_ = "covered ";
+    plainStrategy->LocateNode(w1, *iterator2.get(), visits2, targets2, defaultExtOption);
+    ASSERT_EQ(targets2.size(), 2);
+    for (auto index : targets2) {
+        ASSERT_EQ(visits2[index].GetAttr(UiAttr::COVERED), "");
+    }
+}
+
+    static std::string BuildClipAndSizeDom()
+    {
+        return R"({"attributes": {"windowId": "12", "componentType": "List", "accessibilityId": "1",
+            "content": "List", "rectInScreen": "0, 100, 0, 120"}, "children": [
+            {"attributes": {"windowId": "12", "componentType": "Stack", "accessibilityId": "2",
+            "content": "Clipper", "rectInScreen": "10, 60, 10, 60", "clip": "true"}, "children": [
+                {"attributes": {"windowId": "12", "componentType": "Text", "accessibilityId": "3",
+                "content": "InClip", "rectInScreen": "20, 50, 20, 40"}, "children": []},
+                {"attributes": {"windowId": "12", "componentType": "Text", "accessibilityId": "4",
+                "content": "OutClip", "rectInScreen": "70, 90, 20, 40"}, "children": []}]},
+            {"attributes": {"windowId": "12", "componentType": "Text", "accessibilityId": "5",
+            "content": "ZeroSize", "rectInScreen": "0, 0, 0, 0"}, "children": []}]})";
+    }
+
+TEST(SelectStrategyTest, locateNodeInIncludeCoveredModeKeepsClipAndSizeFiltering)
+{
+    std::unique_ptr<ElementNodeIterator> iterator =
+        MockElementNodeIterator::ConstructIteratorByJson(BuildClipAndSizeDom());
+    Window w1{12};
+    w1.windowLayer_ = 2;
+    w1.bounds_ = Rect{0, 100, 0, 120};
+    std::unique_ptr<SelectStrategy> plainStrategy = BuildTextStrategy(true);
+    std::vector<Widget> visits;
+    std::vector<int> targets;
+    DumpOption coveredOption;
+    coveredOption.includeCovered_ = true;
+    plainStrategy->LocateNode(w1, *iterator.get(), visits, targets, coveredOption);
+    ASSERT_EQ(targets.size(), 1);
+    ASSERT_EQ(visits[targets[0]].GetAttr(UiAttr::TEXT), "InClip");
+    auto rect = visits[targets[0]].GetBounds();
+    ASSERT_EQ(rect.left_, 20);
+    ASSERT_EQ(rect.right_, 50);
+    ASSERT_EQ(rect.top_, 20);
+    ASSERT_EQ(rect.bottom_, 40);
+}

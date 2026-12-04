@@ -15,6 +15,7 @@
 
 #include <common_event_manager.h>
 #include <common_event_subscribe_info.h>
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <future>
@@ -382,38 +383,75 @@ namespace OHOS::uitest {
     BroadcastCommandHandler g_broadcastCommandHandler = nullptr;
     shared_ptr<CommonEventForwarder> g_broadcastCommandSubscriber = nullptr;
     static std::mutex g_broadcastCommandMutex;
+    static std::mutex g_broadcastExecMutex;
     static std::vector<std::future<void>> g_broadcastFutures;
-    void ApiTransactor::SendBroadcastCommand(const OHOS::AAFwk::Want &cmd, ApiCallErr &err)
+
+    static string GenerateBroadcastRequestId()
     {
-        LOG_I("Send uitest.broadcast.command begin");
+        static std::atomic<uint64_t> sequence = 0;
+        return to_string(GetCurrentMicroseconds()) + "-" + to_string(getpid()) + "-" +
+            to_string(sequence.fetch_add(1));
+    }
+
+    struct BroadcastReplyContext {
+        std::mutex mtx;
+        std::condition_variable condition;
+        bool ready = false;
+        ApiCallErr err = ApiCallErr(NO_ERROR);
+    };
+
+    static bool PublishBroadcastCommand(const OHOS::AAFwk::Want &cmd, const string &requestId, ApiCallErr &err)
+    {
         CommonEventData event;
         auto want = OHOS::AAFwk::Want(cmd);
         want.SetAction("uitest.broadcast.command");
+        want.SetParam("requestId", requestId);
         event.SetWant(want);
         if (!CommonEventManager::PublishCommonEvent(event)) {
             err = ApiCallErr(ERR_INTERNAL, "Failed to publish uitest.broadcast.command");
-            return;
+            return false;
         }
-        LOG_I("Send uitest.broadcast.command end");
+        return true;
+    }
+
+    void ApiTransactor::SendBroadcastCommand(const OHOS::AAFwk::Want &cmd, ApiCallErr &err)
+    {
+        LOG_I("Send uitest.broadcast.command begin");
+        auto requestId = GenerateBroadcastRequestId();
+        auto replyContext = make_shared<BroadcastReplyContext>();
         MatchingSkills matchingSkills;
         matchingSkills.AddEvent("uitest.broadcast.command.reply");
         CommonEventSubscribeInfo info(matchingSkills);
-        mutex mtx;
-        unique_lock<mutex> lock(mtx);
-        condition_variable condition;
-        auto onEvent = [&err, &condition](const CommonEventData &data) {
+        // capture by value: the callback may still run in-flight after this function returns
+        auto onEvent = [requestId, replyContext](const CommonEventData &data) {
             const auto &reply = data.GetWant();
+            if (reply.GetStringParam("requestId") != requestId) {
+                return;
+            }
             auto code = static_cast<ErrCode>(reply.GetIntParam("code", 0));
-            err = ApiCallErr(code, reply.GetStringParam("message"));
-            condition.notify_one();
+            {
+                std::lock_guard<std::mutex> lock(replyContext->mtx);
+                replyContext->err = ApiCallErr(code, reply.GetStringParam("message"));
+                replyContext->ready = true;
+            }
+            replyContext->condition.notify_all();
         };
         auto broadcastReplySubscriber = make_shared<CommonEventForwarder>(info, onEvent);
         if (!CommonEventManager::SubscribeCommonEvent(broadcastReplySubscriber)) {
             err = ApiCallErr(INTERNAL_ERROR, "Fail to subscribe uitest.broadcast.command.reply");
+            return;
         }
+        if (!PublishBroadcastCommand(cmd, requestId, err)) {
+            CommonEventManager::UnSubscribeCommonEvent(broadcastReplySubscriber);
+            return;
+        }
+        LOG_I("Send uitest.broadcast.command end");
         const auto timeout = chrono::milliseconds(WAIT_DUMP_TIMEOUT_MS);
-        if (condition.wait_for(lock, timeout) == cv_status::timeout) {
+        unique_lock<std::mutex> lock(replyContext->mtx);
+        if (!replyContext->condition.wait_for(lock, timeout, [replyContext]() { return replyContext->ready; })) {
             err = ApiCallErr(INTERNAL_ERROR, "Wait for subscribe uitest.broadcast.command.reply timeout");
+        } else {
+            err = replyContext->err;
         }
         CommonEventManager::UnSubscribeCommonEvent(broadcastReplySubscriber);
         LOG_I("Receive uitest.broadcast.command.reply end");
@@ -421,6 +459,8 @@ namespace OHOS::uitest {
 
     static void HandleBroadcastCommandOnce(const OHOS::AAFwk::Want &commandWant)
     {
+        // serialize broadcast commands: they mutate the shared AAMS connection state
+        std::lock_guard<std::mutex> execLock(g_broadcastExecMutex);
         LOG_I("HandleBroadcastCommand begin");
         auto replyWant = OHOS::AAFwk::Want();
         ApiCallErr err = ApiCallErr(NO_ERROR);
@@ -435,10 +475,10 @@ namespace OHOS::uitest {
             handler(commandWant, err);
         }
         if (err.code_ != NO_ERROR) {
-            LOG_E("Cannot handle this.");
-            return;
+            LOG_E("Cannot handle this, code: %{public}d", err.code_);
         }
         replyWant.SetAction("uitest.broadcast.command.reply");
+        replyWant.SetParam("requestId", commandWant.GetStringParam("requestId"));
         replyWant.SetParam("code", (int)(err.code_));
         replyWant.SetParam("message", err.message_);
         CommonEventData replyData;

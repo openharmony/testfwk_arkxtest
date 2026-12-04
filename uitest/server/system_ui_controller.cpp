@@ -591,8 +591,54 @@ namespace OHOS::uitest {
         }
     }
 
-    void SysUiController::GetUiWindows(std::map<int32_t, vector<Window>> &out, int32_t targetDisplay,
-        bool skipWaitForUiSteady, bool needAbilityInfo)
+    static Window WrapAamsWindow(AccessibilityWindowInfo &win, const Rect &winRectInScreen, bool isCovered,
+        bool needAbilityInfo)
+    {
+        Window winWrapper{win.GetWindowId()};
+        winWrapper.bounds_ = winRectInScreen;
+        winWrapper.windowLayer_ = win.GetWindowLayer();
+        winWrapper.isCovered_ = isCovered;
+        InflateWindowInfo(win, winWrapper, needAbilityInfo);
+        winWrapper.displayId_ = win.GetDisplayId();
+        return winWrapper;
+    }
+
+    std::vector<Window> SysUiController::CollectWindowsOnDisplay(int32_t displayId,
+        const WindowQueryOption &option)
+    {
+        vector<AccessibilityWindowInfo> windows;
+        std::vector<Window> winInfos;
+        if (!GetAamsWindowInfos(windows, displayId, option.skipWaitForUiSteady)) {
+            return winInfos;
+        }
+        auto screenSize = GetDisplaySize(displayId);
+        auto screenRect = Rect(0, screenSize.px_, 0, screenSize.py_);
+        std::vector<Rect> overplays;
+        // window wrapper
+        for (auto &win : windows) {
+            Rect winRectInScreen = GetVisibleRect(screenRect, win);
+            Rect visibleArea = winRectInScreen;
+            bool isCovered = !RectAlgorithm::ComputeMaxVisibleRegion(winRectInScreen, overplays, visibleArea);
+            if (isCovered) {
+                LOG_I("window is covered, windowId : %{public}d, layer is %{public}d", win.GetWindowId(),
+                      win.GetWindowLayer());
+                if (!option.includeCovered) {
+                    continue;
+                }
+            } else {
+                LOG_I("window is visible, windowId: %{public}d, active: %{public}d, focus: %{public}d,"
+                    "layer: %{public}d, displayId: %{public}" PRIu64 "",
+                    win.GetWindowId(), win.IsActive(), win.IsFocused(), win.GetWindowLayer(), win.GetDisplayId());
+            }
+            Window winWrapper = WrapAamsWindow(win, winRectInScreen, isCovered, option.needAbilityInfo);
+            UpdateWindowAttrs(winWrapper, overplays);
+            winWrapper.displayId_ = displayId;
+            winInfos.emplace_back(move(winWrapper));
+        }
+        return winInfos;
+    }
+
+    void SysUiController::GetUiWindows(std::map<int32_t, vector<Window>> &out, const WindowQueryOption &option)
     {
         std::lock_guard<std::mutex> dumpLocker(dumpMtx); // disallow concurrent dumpUi
         ApiCallErr error = ApiCallErr(NO_ERROR);
@@ -603,42 +649,14 @@ namespace OHOS::uitest {
         DisplayManager &dpm = DisplayManager::GetInstance();
         auto displayIds = dpm.GetAllDisplayIds();
         for (auto displayId : displayIds) {
-            if ((targetDisplay != -1 && targetDisplay != static_cast<int32_t>(displayId)) ||
+            if ((option.targetDisplay != -1 && option.targetDisplay != static_cast<int32_t>(displayId)) ||
                 displayId == VIRTUAL_DISPLAY_ID) {
                 continue;
             }
             if (!ConvertAAMS(displayId, error)) {
                 continue;
             }
-            vector<AccessibilityWindowInfo> windows;
-            if (!GetAamsWindowInfos(windows, displayId, skipWaitForUiSteady)) {
-                continue;
-            }
-            auto screenSize = GetDisplaySize(displayId);
-            auto screenRect = Rect(0, screenSize.px_, 0, screenSize.py_);
-            std::vector<Window> winInfos;
-            std::vector<Rect> overplays;
-            // window wrapper
-            for (auto &win : windows) {
-                Rect winRectInScreen = GetVisibleRect(screenRect, win);
-                Rect visibleArea = winRectInScreen;
-                if (!RectAlgorithm::ComputeMaxVisibleRegion(winRectInScreen, overplays, visibleArea)) {
-                    LOG_I("window is covered, windowId : %{public}d, layer is %{public}d", win.GetWindowId(),
-                          win.GetWindowLayer());
-                    continue;
-                }
-                LOG_I("window is visible, windowId: %{public}d, active: %{public}d, focus: %{public}d,"
-                    "layer: %{public}d, displayId: %{public}" PRIu64 "",
-                    win.GetWindowId(), win.IsActive(), win.IsFocused(), win.GetWindowLayer(), win.GetDisplayId());
-                Window winWrapper{win.GetWindowId()};
-                winWrapper.bounds_ = winRectInScreen;
-                winWrapper.windowLayer_ = win.GetWindowLayer();
-                InflateWindowInfo(win, winWrapper, needAbilityInfo);
-                winWrapper.displayId_ = win.GetDisplayId();
-                UpdateWindowAttrs(winWrapper, overplays);
-                winWrapper.displayId_ = displayId;
-                winInfos.emplace_back(move(winWrapper));
-            }
+            auto winInfos = CollectWindowsOnDisplay(displayId, option);
             out.insert(make_pair(displayId, move(winInfos)));
         }
     }
@@ -680,6 +698,78 @@ namespace OHOS::uitest {
             elementIterator = std::make_unique<ElementNodeIteratorImpl>(elementInfos);
         }
         return true;
+    }
+
+    static OHOS::Accessibility::ActionType MapToAamsActionType(UiLogicalAction action)
+    {
+        switch (action) {
+            case UiLogicalAction::CLICK:
+                return ACCESSIBILITY_ACTION_CLICK;
+            case UiLogicalAction::LONG_CLICK:
+                return ACCESSIBILITY_ACTION_LONG_CLICK;
+            case UiLogicalAction::SCROLL_FORWARD:
+                return ACCESSIBILITY_ACTION_SCROLL_FORWARD;
+            case UiLogicalAction::SCROLL_BACKWARD:
+                return ACCESSIBILITY_ACTION_SCROLL_BACKWARD;
+            default:
+                return ACCESSIBILITY_ACTION_INVALID;
+        }
+    }
+
+    static std::string DescribeAamsRetError(int32_t ret)
+    {
+        switch (ret) {
+            case RET_ERR_PERFORM_ACTION_FAILED_BY_ACE:
+                return "widget not found, disabled or action unsupported";
+            case RET_ERR_TIME_OUT:
+            case RET_ERR_NO_WINDOW_CONNECTION:
+                return "target app unresponsive or dead";
+            default:
+                return "a11y internal error";
+        }
+    }
+
+    void SysUiController::ExecuteAccessibilityAction(const UiActionTarget &target, UiLogicalAction action,
+        ApiCallErr &error)
+    {
+        std::lock_guard<std::mutex> dumpLocker(dumpMtx); // disallow concurrent dumpUi
+        if (!CheckDisplayExist(target.displayId)) {
+            error = ApiCallErr(ERR_INVALID_INPUT, "Invalid displayId");
+            return;
+        }
+        ApiCallErr connError = ApiCallErr(NO_ERROR);
+        if (!connected_ && !Initialize(connError)) {
+            LOG_E("%{public}s", connError.message_.c_str());
+            error = ApiCallErr(ERR_INITIALIZE_FAILED, "Can not connect to AAMS");
+            return;
+        }
+        if (!ConvertAAMS(GetValidDisplayId(target.displayId), error)) {
+            LOG_E("Convert AAMS to the user of display %{public}d failed", target.displayId);
+            error = ApiCallErr(ERR_INTERNAL, "Switch AAMS to the user of target display failed");
+            return;
+        }
+        // widget existence and action support are validated authoritatively by ACE inside ExecuteAction
+        AccessibilityElementInfo element;
+        element.SetWindowId(target.windowId);
+        element.SetAccessibilityId(target.accessibilityId);
+        auto ret = AccessibilityUITestAbility::GetInstance()->ExecuteAction(element, MapToAamsActionType(action),
+            std::map<std::string, std::string>());
+        if (ret == RET_OK) {
+            return;
+        }
+        LOG_E("Execute action failed, windowId: %{public}d, elementId: %{public}" PRId64 ", ret: %{public}d",
+              target.windowId, target.accessibilityId, ret);
+        std::string detail = " (windowId: " + std::to_string(target.windowId) +
+            ", accessibilityId: " + std::to_string(target.accessibilityId) +
+            ", ret: " + std::to_string(ret) + ")";
+        if (ret == RET_ERR_NO_CONNECTION || ret == RET_ERR_SAMGR) {
+            // broken AAMS channel: report as connection failure so the shell falls back to the daemon,
+            // and reset the flag so the next call re-initializes the connection
+            connected_ = false;
+            error = ApiCallErr(ERR_INITIALIZE_FAILED, "Can not connect to AAMS");
+            return;
+        }
+        error = ApiCallErr(ERR_OPERATION_UNSUPPORTED, DescribeAamsRetError(ret) + detail);
     }
 
     int32_t SysUiController::GetValidDisplayId(int32_t id) const

@@ -82,6 +82,7 @@ namespace OHOS::uitest {
         ACCESSIBILITY_CUSTOM_ACTIONS,
         ACCESSIBILITY_ACTIONS,
         ACCESSIBILITY_CUSTOM_COMPONENT_TYPE,
+        COVERED,
         MAX, // mark the max length
     };
 
@@ -95,7 +96,15 @@ namespace OHOS::uitest {
         bool notMergeWindow_ = false;
         int32_t displayId_ = 0;
         string extendedAttrs_ = "";
+        bool includeCovered_ = false;
     };
+
+    /**Tells whether the space-separated extended-attrs string contains the given exact token.*/
+    inline bool HasExtendedAttrToken(const string &attrs, string_view name)
+    {
+        string tokenPrefix = string(name) + " ";
+        return attrs.rfind(tokenPrefix, 0) == 0 || attrs.find(" " + tokenPrefix) != string::npos;
+    }
 
     /**Supported UiComponent attribute names. Ordered by <code>UiAttr</code> definition.*/
     constexpr std::string_view ATTR_NAMES[] = {
@@ -146,6 +155,7 @@ namespace OHOS::uitest {
         "accessibilityCustomActions", // ACCESSIBILITY_CUSTOM_ACTIONS
         "accessibilityActions", // ACCESSIBILITY_ACTIONS
         "accessibilityCustomComponentType", // ACCESSIBILITY_CUSTOM_COMPONENT_TYPE
+        "covered", // COVERED
     };
 
     struct Point {
@@ -400,6 +410,7 @@ namespace OHOS::uitest {
         int32_t displayId_ = 0;
         std::vector<Rect> touchHotAreas_;
         Point offset_ = {0, 0};
+        bool isCovered_ = false;
     };
 
     class DumpHandler {

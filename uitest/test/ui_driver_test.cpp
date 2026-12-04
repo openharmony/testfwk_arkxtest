@@ -456,7 +456,7 @@ TEST_F(UiDriverTest, DumpUI)
     nlohmann::json out;
     DumpOption option;
     driver_->DumpUiHierarchy(out, option, error);
-    ASSERT_EQ(out["children"].size(), 2);
+    ASSERT_EQ(out["children"].size(), TWO);
     auto window1Json = out["children"][0];
     ASSERT_EQ(window1Json["attributes"]["accessibilityId"], "1");
     ASSERT_EQ(window1Json["attributes"]["text"], "List");
@@ -570,6 +570,148 @@ TEST_F(UiDriverTest, DumpUI_I)
     ASSERT_EQ(window2Json["children"][0]["attributes"]["text"], "Text Test");
     ASSERT_EQ(window2Json["children"][0]["attributes"]["origBounds"], "[30,10][60,120]");
     ASSERT_EQ(window2Json["children"][0]["attributes"]["bounds"], "[30,10][60,120]");
+}
+
+    static void AddForegroundDumpWindow(MockController *controller)
+    {
+        std::string window2NodeJson = R"(
+            {
+                "attributes":{
+                    "windowId":"123",
+                    "bundleName":"test123",
+                    "componentType":"List",
+                    "accessibilityId":"1",
+                    "content":"List",
+                    "rectInScreen":"0,200,100,200"
+                },
+                "children":[
+                    {
+                        "attributes":{
+                            "windowId":"123",
+                            "bundleName":"test123",
+                            "componentType":"Text",
+                            "accessibilityId":"2",
+                            "content":"Text List",
+                            "rectInScreen":"0,200,100,200"
+                        },
+                        "children":[]
+                    }
+                ]
+            }
+        )";
+        std::vector<MockAccessibilityElementInfo> eles =
+            MockElementNodeIterator::ConstructIteratorByJson(window2NodeJson)->elementInfoLists_;
+        Window w2{123};
+        w2.windowLayer_ = FOUR;
+        w2.actived_ = true;
+        w2.bounds_ = Rect{0, 200, 100, 200};
+        w2.bundleName_ = "test123";
+        controller->AddWindowsAndNode(w2, eles);
+    }
+
+    static void AddCoveredDumpWindow(MockController *controller)
+    {
+        std::string window1NodeJson = R"(
+            {
+                "attributes":{
+                    "windowId":"12",
+                    "bundleName":"test12",
+                    "componentType":"Text",
+                    "accessibilityId":"4",
+                    "content":"Text Covered",
+                    "rectInScreen":"30,60,10,120"
+                },
+                "children":[
+                    {
+                        "attributes":{
+                            "windowId":"12",
+                            "bundleName":"test12",
+                            "componentType":"Text",
+                            "accessibilityId":"6",
+                            "content":"Covered Child",
+                            "rectInScreen":"30,60,30,60"
+                        },
+                        "children":[]
+                    }
+                ]
+            }
+        )";
+        std::vector<MockAccessibilityElementInfo> eles =
+            MockElementNodeIterator::ConstructIteratorByJson(window1NodeJson)->elementInfoLists_;
+        Window w1{12};
+        w1.windowLayer_ = TWO;
+        w1.isCovered_ = true;
+        w1.invisibleBoundsVec_.emplace_back(Rect{0, 100, 0, 120});
+        w1.actived_ = false;
+        w1.bounds_ = Rect{0, 100, 0, 120};
+        w1.bundleName_ = "test12";
+        controller->AddWindowsAndNode(w1, eles);
+    }
+
+TEST_F(UiDriverTest, DumpUI_IncludeCovered)
+{
+    AddForegroundDumpWindow(controller_);
+    AddCoveredDumpWindow(controller_);
+
+    auto error = ApiCallErr(NO_ERROR);
+    nlohmann::json out;
+    DumpOption option;
+    driver_->DumpUiHierarchy(out, option, error);
+    ASSERT_EQ(out["children"].size(), 1);
+    ASSERT_EQ(out["children"][0]["attributes"]["bundleName"], "test123");
+    ASSERT_TRUE(out["children"][0]["attributes"].find("covered") ==
+        out["children"][0]["attributes"].end());
+
+    auto error2 = ApiCallErr(NO_ERROR);
+    nlohmann::json out2;
+    DumpOption coveredOption;
+    coveredOption.includeCovered_ = true;
+    driver_->DumpUiHierarchy(out2, coveredOption, error2);
+    ASSERT_EQ(out2["children"].size(), TWO);
+    ASSERT_EQ(out2["children"][0]["attributes"]["bundleName"], "test123");
+    ASSERT_EQ(out2["children"][0]["attributes"]["covered"], "false");
+    ASSERT_EQ(out2["children"][1]["attributes"]["bundleName"], "test12");
+    ASSERT_EQ(out2["children"][1]["attributes"]["covered"], "true");
+    ASSERT_EQ(out2["children"][1]["attributes"]["text"], "Text Covered");
+
+    auto error3 = ApiCallErr(NO_ERROR);
+    nlohmann::json out3;
+    DumpOption listOption;
+    listOption.listWindows_ = true;
+    driver_->DumpUiHierarchy(out3, listOption, error3);
+    ASSERT_EQ(out3.size(), 1);
+    ASSERT_EQ(out3[0]["attributes"]["bundleName"], "test123");
+    ASSERT_TRUE(out3[0]["attributes"].find("covered") == out3[0]["attributes"].end());
+}
+
+TEST_F(UiDriverTest, DumpUI_IncludeCoveredWidgetAttr)
+{
+    AddForegroundDumpWindow(controller_);
+    AddCoveredDumpWindow(controller_);
+
+    // -c: widget-level covered attr is emitted by default (ParseDumpOption appends it internally)
+    auto error = ApiCallErr(NO_ERROR);
+    nlohmann::json out;
+    DumpOption coveredExtOption;
+    coveredExtOption.includeCovered_ = true;
+    coveredExtOption.extendedAttrs_ = "covered ";
+    driver_->DumpUiHierarchy(out, coveredExtOption, error);
+    ASSERT_EQ(out["children"].size(), TWO);
+    ASSERT_EQ(out["children"][1]["attributes"]["covered"], "true");
+    ASSERT_EQ(out["children"][1]["children"][0]["attributes"]["covered"], "true");
+    ASSERT_EQ(out["children"][0]["attributes"]["covered"], "false");
+    ASSERT_EQ(out["children"][0]["children"][0]["attributes"]["covered"], "false");
+
+    // -c without the covered channel: widget-level covered attr is not emitted
+    auto error2 = ApiCallErr(NO_ERROR);
+    nlohmann::json out2;
+    DumpOption coveredOnlyOption;
+    coveredOnlyOption.includeCovered_ = true;
+    driver_->DumpUiHierarchy(out2, coveredOnlyOption, error2);
+    ASSERT_EQ(out2["children"].size(), TWO);
+    ASSERT_EQ(out2["children"][1]["attributes"]["covered"], "true");
+    ASSERT_TRUE(out2["children"][1]["children"][0]["attributes"].find("covered") ==
+        out2["children"][1]["children"][0]["attributes"].end());
 }
 
 class WindowCacheCompareGreater {

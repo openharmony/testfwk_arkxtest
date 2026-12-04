@@ -30,11 +30,13 @@ namespace OHOS::uitest {
 
         bool Initialize(ApiCallErr &error) override;
 
-        void GetUiWindows(std::map<int32_t, vector<Window>> &out, int32_t targetDisplay = -1,
-            bool skipWaitForUiSteady = false, bool needAbilityInfo = false) override;
+        void GetUiWindows(std::map<int32_t, vector<Window>> &out, const WindowQueryOption &option) override;
 
         bool GetWidgetsInWindow(const Window &winInfo, unique_ptr<ElementNodeIterator> &elementIterator,
             AamsWorkMode mode) override;
+
+        void ExecuteAccessibilityAction(const UiActionTarget &target, UiLogicalAction action,
+            ApiCallErr &error) override;
 
         bool WaitForUiSteady(uint32_t idleThresholdMs, uint32_t timeoutMs) const override;
 
@@ -107,6 +109,7 @@ namespace OHOS::uitest {
 
     private:
         void  InjectMouseEvent(const MouseEvent &event) const;
+        std::vector<Window> CollectWindowsOnDisplay(int32_t displayId, const WindowQueryOption &option);
         std::atomic<bool> connected_{false};
         std::mutex dumpMtx;
         mutable std::vector<int32_t> downKeys_;
