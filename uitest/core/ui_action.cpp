@@ -56,6 +56,19 @@ namespace OHOS::uitest {
         recv = move(pointer);
     }
 
+    // Push a stationary MOVE at the swipe endpoint to hold for tailHoldMs before UP, simulating
+    // "drag to corner - pause - release" one-step gesture. tailHoldMs = 0 means no hold (UP right after arrival).
+    static void PushTailHoldAndUp(PointerMatrix &pointer, const Point &to, uint32_t arriveMs,
+                                  uint32_t tailHoldMs, uint32_t intervalMs)
+    {
+        uint32_t upTimeOffsetMs = arriveMs;
+        if (tailHoldMs > 0) {
+            pointer.PushAction(TouchEvent {ActionStage::MOVE, to, arriveMs, tailHoldMs});
+            upTimeOffsetMs += tailHoldMs;
+        }
+        pointer.PushAction(TouchEvent {ActionStage::UP, to, upTimeOffsetMs, intervalMs});
+    }
+
     static void DecomposeComputeSwipe(PointerMatrix &recv, const Point &from, const Point &to, TouchOp type,
                                       const UiOpArgs &options)
     {
@@ -79,7 +92,9 @@ namespace OHOS::uitest {
             steps = std::max(timeCostMs / intervalMsInSwipe, static_cast<uint32_t>(TWO));
             intervalMs = intervalMsInSwipe;
         }
-        PointerMatrix pointer(fingers, steps + 1);
+        const uint32_t tailHoldMs = options.swipeTailHoldMs_;
+        const uint32_t capacity = steps + 1 + (tailHoldMs > 0 ? 1 : 0);
+        PointerMatrix pointer(fingers, capacity);
 
         pointer.PushAction(TouchEvent {ActionStage::DOWN, from, 0, intervalMs});
         float stepLengthX = static_cast<double>(distanceX) / static_cast<double>(steps);
@@ -93,7 +108,7 @@ namespace OHOS::uitest {
             pointer.PushAction(TouchEvent {ActionStage::MOVE, wayPoint, timeOffsetMs, intervalMs});
         }
 
-        pointer.PushAction(TouchEvent {ActionStage::UP, to, timeCostMs, intervalMs});
+        PushTailHoldAndUp(pointer, to, timeCostMs, tailHoldMs, intervalMs);
         if (type == TouchOp::DRAG) {
             // drag needs longPressDown firstly
             pointer.At(fingers - 1, 0).holdMs_ += options.longClickHoldMs_;

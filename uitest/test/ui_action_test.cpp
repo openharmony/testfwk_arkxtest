@@ -173,6 +173,64 @@ TEST_F(UiActionTest, computeSwipeAction)
     }
 }
 
+TEST_F(UiActionTest, computeSwipeActionWithTailHold)
+{
+    // swipeTailHoldMs_ > 0 inserts a stationary MOVE holding at the endpoint before UP,
+    // and the UP downTimeOffsetMs_ must include the hold duration. This also guards the
+    // GetSize() == GetSteps() invariant: PushAction silently drops events once capacity is
+    // full, while InjectTouchEventSequence iterates by GetSteps(), so a wrong capacity
+    // would silently truncate the tail-hold MOVE / UP with no error.
+    UiOpArgs opt {};
+    opt.swipeVelocityPps_ = 50; // specify the swipe velocity
+    constexpr uint32_t tailHoldMs = 180;
+    opt.swipeTailHoldMs_ = tailHoldMs;
+    Point point0(0, 0);
+    Point point1(100, 200);
+    GenericSwipe action(TouchOp::SWIPE, point0, point1);
+    PointerMatrix events;
+    action.Decompose(events, opt);
+
+    const int32_t disX = point1.px_ - point0.px_;
+    const int32_t disY = point1.py_ - point0.py_;
+    const uint32_t distance = sqrt(disX * disX + disY * disY);
+    const uint32_t totalCostMs = distance * 1000 / opt.swipeVelocityPps_;
+    constexpr uint32_t intervalMsInSwipe = 5;
+    const uint32_t expectedSteps = totalCostMs / intervalMsInSwipe;
+    // DOWN + (expectedSteps - 1) MOVE + 1 tail-hold MOVE + UP
+    const uint32_t expectedSize = expectedSteps + 2;
+
+    // no event silently dropped; injection loop (bound by GetSteps) covers exactly all
+    ASSERT_EQ(expectedSize, events.GetSize());
+    ASSERT_EQ(expectedSize, events.GetSteps());
+
+    // the second-to-last event is the stationary MOVE holding at the endpoint
+    const auto &tailHold = events.At(0, events.GetSize() - 2);
+    ASSERT_EQ(ActionStage::MOVE, tailHold.stage_);
+    ASSERT_EQ(point1.px_, tailHold.point_.px_);
+    ASSERT_EQ(point1.py_, tailHold.point_.py_);
+    ASSERT_EQ(totalCostMs, tailHold.downTimeOffsetMs_);
+    ASSERT_EQ(tailHoldMs, tailHold.holdMs_);
+
+    // the last event is UP, its downTimeOffsetMs_ accounts for the hold duration
+    const auto &up = events.At(0, events.GetSize() - 1);
+    ASSERT_EQ(ActionStage::UP, up.stage_);
+    ASSERT_EQ(point1.px_, up.point_.px_);
+    ASSERT_EQ(point1.py_, up.point_.py_);
+    ASSERT_EQ(totalCostMs + tailHoldMs, up.downTimeOffsetMs_);
+
+    // backward compat: swipeTailHoldMs_ = 0 yields the same layout as computeSwipeAction,
+    // i.e. no tail-hold MOVE inserted and UP right after the last intermediate MOVE
+    UiOpArgs optNoHold {};
+    optNoHold.swipeVelocityPps_ = opt.swipeVelocityPps_;
+    PointerMatrix eventsNoHold;
+    action.Decompose(eventsNoHold, optNoHold);
+    ASSERT_EQ(expectedSteps + 1, eventsNoHold.GetSize());
+    ASSERT_EQ(expectedSteps + 1, eventsNoHold.GetSteps());
+    const auto &upNoHold = eventsNoHold.At(0, eventsNoHold.GetSize() - 1);
+    ASSERT_EQ(ActionStage::UP, upNoHold.stage_);
+    ASSERT_EQ(totalCostMs, upNoHold.downTimeOffsetMs_);
+}
+
 TEST_F(UiActionTest, computeFlingAction)
 {
     UiOpArgs opt {};
