@@ -22,6 +22,10 @@ namespace OHOS::uitest {
     using namespace nlohmann;
 
     const uint32_t WIN_OP_SPEED = 6000;
+    // Tail hold at swipe endpoint for split/float one-step gesture.
+    // SceneBoard ONE_STEP_DURATION_THRESHOLD_MILLS is 120ms; 180ms gives 60ms margin to stabilize
+    // hitSplitHotArea / hitFloatingHotArea judgment.
+    const uint32_t WIN_OP_TAIL_HOLD_MS = 180;
     enum WindowAction : uint8_t {
         FOCUS,
         MOVETO,
@@ -268,8 +272,10 @@ namespace OHOS::uitest {
         constexpr auto waitMs = 1000;
         auto from = Point(window_.bounds_.GetCenterX(), window_.bounds_.bottom_ - bottomZone, window_.displayId_);
         options_.swipeVelocityPps_ = WIN_OP_SPEED;
+        options_.swipeTailHoldMs_ = WIN_OP_TAIL_HOLD_MS;
         auto drag = GenericSwipe(TouchOp::SWIPE, from, to);
         driver_.PerformTouch(drag, options_, out.exception_);
+        options_.swipeTailHoldMs_ = 0;
         this_thread::sleep_for(chrono::milliseconds(waitMs));
         auto win = driver_.RetrieveWindow(window_, out.exception_);
         if (win == nullptr || out.exception_.code_ != NO_ERROR) {
@@ -292,8 +298,10 @@ namespace OHOS::uitest {
         constexpr auto waitMs = 1000;
         auto from = Point(window_.bounds_.GetCenterX(), window_.bounds_.bottom_ - bottomZone, window_.displayId_);
         options_.swipeVelocityPps_ = WIN_OP_SPEED;
+        options_.swipeTailHoldMs_ = WIN_OP_TAIL_HOLD_MS;
         auto drag = GenericSwipe(TouchOp::SWIPE, from, to);
         driver_.PerformTouch(drag, options_, out.exception_);
+        options_.swipeTailHoldMs_ = 0;
         this_thread::sleep_for(chrono::milliseconds(waitMs));
     }
 
