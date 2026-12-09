@@ -271,11 +271,11 @@ namespace OHOS::uitest {
         constexpr auto bottomZone = 20;
         constexpr auto waitMs = 1000;
         auto from = Point(window_.bounds_.GetCenterX(), window_.bounds_.bottom_ - bottomZone, window_.displayId_);
-        options_.swipeVelocityPps_ = WIN_OP_SPEED;
-        options_.swipeTailHoldMs_ = WIN_OP_TAIL_HOLD_MS;
+        auto options = options_;
+        options.swipeVelocityPps_ = WIN_OP_SPEED;
+        options.swipeTailHoldMs_ = WIN_OP_TAIL_HOLD_MS;
         auto drag = GenericSwipe(TouchOp::SWIPE, from, to);
-        driver_.PerformTouch(drag, options_, out.exception_);
-        options_.swipeTailHoldMs_ = 0;
+        driver_.PerformTouch(drag, options, out.exception_);
         this_thread::sleep_for(chrono::milliseconds(waitMs));
         auto win = driver_.RetrieveWindow(window_, out.exception_);
         if (win == nullptr || out.exception_.code_ != NO_ERROR) {
@@ -297,11 +297,11 @@ namespace OHOS::uitest {
         constexpr auto bottomZone = 20;
         constexpr auto waitMs = 1000;
         auto from = Point(window_.bounds_.GetCenterX(), window_.bounds_.bottom_ - bottomZone, window_.displayId_);
-        options_.swipeVelocityPps_ = WIN_OP_SPEED;
-        options_.swipeTailHoldMs_ = WIN_OP_TAIL_HOLD_MS;
+        auto options = options_;
+        options.swipeVelocityPps_ = WIN_OP_SPEED;
+        options.swipeTailHoldMs_ = WIN_OP_TAIL_HOLD_MS;
         auto drag = GenericSwipe(TouchOp::SWIPE, from, to);
-        driver_.PerformTouch(drag, options_, out.exception_);
-        options_.swipeTailHoldMs_ = 0;
+        driver_.PerformTouch(drag, options, out.exception_);
         this_thread::sleep_for(chrono::milliseconds(waitMs));
     }
 
