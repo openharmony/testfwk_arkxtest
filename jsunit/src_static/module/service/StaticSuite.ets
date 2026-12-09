@@ -15,7 +15,7 @@
  */
 
 import { StaticSpec } from './StaticSpec';
-import { StaticServiceIF } from '../../interface';
+import { StaticServiceIF, WorkerResultIF } from '../../interface';
 import { TAG } from '../../Constant';
 import { Core } from '../../core';
 import { AssertException } from './AssertException';
@@ -23,8 +23,19 @@ import { SkipError } from './SkipError';
 import { ConfigService } from '../config/configService';
 import { SpecService } from './SpecService';
 import { SuiteService } from './SuiteService';
+import { OhReport } from '../report/OhReport';
+import { SysTestKit } from '../kit/SysTestKit';
+import { ExpectExtend } from '../assert/ExpectExtend';
 
 let tempSuiteService: SuiteService = new SuiteService({ id: '' });
+
+// Wrapper for Promise.race pool scheduling: ArkTS cannot attach a __settled flag
+// to a Promise instance, so each launched promise is paired with a mutable entry.
+class PoolEntry {
+  promise: Promise<void> = Promise.resolve();
+  settled: boolean = false;
+}
+
 class StaticSuite {
   public description: string;
   public specs: Array<StaticSpec>;
@@ -42,6 +53,7 @@ class StaticSuite {
   public isSkip: boolean;
   public skipReason: string;
   public isPromiseError: boolean;
+  public isParallelizable: boolean;
   constructor(attrs: StaticServiceIF) {
     this.description = attrs.description;
     this.childSuites = new Array<StaticSuite>();
@@ -59,6 +71,7 @@ class StaticSuite {
     this.isSkip = false;
     this.skipReason = '';
     this.isPromiseError = false;
+    this.isParallelizable = false;
   }
 
   pushSpec(spec: StaticSpec): void {
@@ -115,7 +128,7 @@ class StaticSuite {
         }
       }
     } catch (err) {
-      console.error(`${TAG}${err.stack}`);
+      console.error(`${TAG}${(err as Error).stack}`);
     }
   }
 
@@ -146,25 +159,117 @@ class StaticSuite {
         }
       }
     } catch (err) {
-      console.error(`${TAG}${err.stack}`);
+      console.error(`${TAG}${(err as Error).stack}`);
 
+    }
+  }
+
+  // Run all hooks in a Set sequentially, appending context to the error message.
+  async runAsyncHookFunc(hooks: Set<(() => void) | (() => Promise<void>)>, hookName: string): Promise<void> {
+    for (const hookItem of hooks) {
+      try {
+        await (hookItem as () => Promise<void>)();
+      } catch (error) {
+        if (error) {
+          const err = error as Error;
+          err.message += `, error in ${hookName} function`;
+          throw err;
+        }
+      }
+    }
+  }
+
+  // Classify and record a spec execution error onto the spec object.
+  async handleSpecError(specItem: StaticSpec, e: Error, coreContext: Core): Promise<void> {
+    const specService = coreContext.getDefaultService('spec');
+    console.error(`${TAG}stack:${e.stack}`);
+    console.error(`${TAG}stack end`);
+    if (e instanceof AssertException) {
+      specItem.fail = e;
+    } else if (e instanceof SkipError) {
+      specItem.isSkip = true;
+      specItem.skipReason = e.message;
+    } else {
+      specItem.error = e;
+    }
+    if (specService !== null) {
+      (specService as SpecService).setStatus(true);
+    }
+  }
+
+  // Run afterItSpecified + afterEach + afterEachIt with per-hook error isolation.
+  async runAfterHooks(specItem: StaticSpec): Promise<void> {
+    try {
+      await this.runAfterItSpecified(this.afterItSpecified, specItem);
+    } catch (e) {
+      if (e) {
+        const err = e as Error;
+        err.message += `, error in afterItSpecified function`;
+        specItem.hookError.push(err);
+        console.error(`${TAG}stack:${err.stack}`);
+      }
+    }
+    for (const hookItem of this.afterEach) {
+      try {
+        await (hookItem as () => Promise<void>)();
+      } catch (error) {
+        if (error) {
+          const err = error as Error;
+          err.message += `, error in afterEach function`;
+          specItem.hookError.push(err);
+          console.error(`${TAG}stack:${err.stack}`);
+        }
+      }
+    }
+    for (const hookItem of this.afterEachIt) {
+      try {
+        await (hookItem as () => Promise<void>)();
+      } catch (error) {
+        if (error) {
+          const err = error as Error;
+          err.message += `, error in afterEachIt function`;
+          specItem.hookError.push(err);
+          console.error(`${TAG}stack:${err.stack}`);
+        }
+      }
     }
   }
 
   async asyncRunSpecs(coreContext: Core): Promise<void> {
     const cService = coreContext.getDefaultService('config');
     const sService = coreContext.getDefaultService('spec');
-    if (cService !== null && sService !== null) {
+    const suiteSvc = coreContext.getDefaultService('suite');
+    if (cService !== null && sService !== null && suiteSvc !== null) {
       const configService = cService as ConfigService;
       const specService = sService as SpecService;
+      const suiteService = suiteSvc as SuiteService;
+      // it-level concurrency is enabled in both 'async' and 'worker' modes.
+      const enableItConcurrency = (configService.executeMode === 'async' || configService.executeMode === 'worker');
+      const isAsyncConcurrent = configService.executeMode === 'async';
+
+      // Group specs: non-parallelizable run first (serial), then parallelizable via pool.
+      const serialSpecs = new Array<StaticSpec>();
+      const concurrentSpecs = new Array<StaticSpec>();
+      for (const specItem of this.specs) {
+        if (enableItConcurrency && specItem.isParallelizable === true) {
+          concurrentSpecs.push(specItem);
+        } else {
+          serialSpecs.push(specItem);
+        }
+      }
+
       if (configService.isRandom()) {
-        this.specs.sort((a, b) => {
+        this.specs.sort((a: StaticSpec, b: StaticSpec) => {
           return Math.random() > 0.5 ? -1 : 1;
         });
       }
-      for (let specItem of this.specs) {
+
+      // 1. Serial segment: execute non-parallelizable specs in order.
+      for (let specItem of serialSpecs) {
         if (specItem) {
           specService.setCurrentRunningSpec(specItem);
+          suiteService.setCurrentRunningSuite(this);
+          suiteService.setCurrentRunningSuiteDesc(suiteService.getRootSuite(), this, '');
 
           let isBreakOnError = this.isRun(coreContext);
           if (isBreakOnError) {
@@ -173,89 +278,296 @@ class StaticSuite {
           }
           await coreContext.fireEvents('spec', 'specStart');
           try {
+            specService.setCurrentRunningSpec(specItem);
             await this.runBeforeItSpecified(this.beforeItSpecified, specItem);
-            for (const hookItem of this.beforeEachIt) {
-              if (hookItem) {
-                try {
-                  await (hookItem as () => Promise<void>)();
-                } catch (error) {
-                  if (error) {
-                    const err = error as Error;
-                    err.message += `, error in beforeEachIt function`;
-                    throw err;
-                  }
-                }
-              }
-            }
-            for (const hookItem of this.beforeEach) {
-              if (hookItem) {
-                try {
-                  await (hookItem as () => Promise<void>)();
-                } catch (error) {
-                  if (error) {
-                    const err = error as Error;
-                    err.message += `, error in beforeEach function`;
-                    throw err;
-                  }
-                }
-              }
-            }
+            specService.setCurrentRunningSpec(specItem);
+            await this.runAsyncHookFunc(this.beforeEachIt, 'beforeEachIt');
+            specService.setCurrentRunningSpec(specItem);
+            await this.runAsyncHookFunc(this.beforeEach, 'beforeEach');
+            specService.setCurrentRunningSpec(specItem);
             await specItem.asyncRun(coreContext);
           } catch (err) {
-            if (err) {
-              const e = err as Error;
-              console.error(`${TAG}stack:${e.stack}`);
-              console.error(`${TAG}stack end`);
-              if (err instanceof AssertException) {
-                specItem.fail = e;
-              } else if (err instanceof SkipError) {
-                specItem.isSkip = true;
-                specItem.skipReason = err.message;
-              } else {
-                specItem.error = e;
-              }
-            }
-            specService.setStatus(true);
+            await this.handleSpecError(specItem, err as Error, coreContext);
           } finally {
-            try {
-              await this.runAfterItSpecified(this.afterItSpecified, specItem);
-            } catch (err) {
-              if (err) {
-                const e = err as Error;
-                e.message += `, error in afterItSpecified function`;
-                specItem.hookError.push(e);
-                console.error(`${TAG}stack:${e.stack}`);
-              }
-            }
-            for (const hookItem of this.afterEach) {
-              try {
-                await (hookItem as () => Promise<void>)();
-              } catch (error) {
-                if (error) {
-                  const err = error as Error;
-                  err.message += `, error in afterEach function`;
-                  specItem.hookError.push(err);
-                  console.error(`${TAG}stack:${err.stack}`);
-                }
-              }
-            }
-            for (const hookItem of this.afterEachIt) {
-              try {
-                await (hookItem as () => Promise<void>)();
-              } catch (error) {
-                if (error) {
-                  const err = error as Error;
-                  err.message += `, error in afterEachIt function`;
-                  specItem.hookError.push(err);
-                  console.error(`${TAG}stack:${err.stack}`);
-                }
-              }
-            }
+            specService.setCurrentRunningSpec(specItem);
+            await this.runAfterHooks(specItem);
           }
           specItem.setResult();
+          specService.setCurrentRunningSpec(specItem);
+          suiteService.setCurrentRunningSuite(this);
+          suiteService.setCurrentRunningSuiteDesc(suiteService.getRootSuite(), this, '');
           await coreContext.fireEvents('spec', 'specDone');
-          specService.setCurrentRunningSpec(null);
+          // In async concurrent mode, do NOT clear currentRunningSpec to null:
+          // another concurrent suite's expect() may still read it.
+          if (!isAsyncConcurrent) {
+            specService.setCurrentRunningSpec(null);
+          }
         }
+      }
+
+      // 2. Concurrent segment: it-level concurrency.
+      //    - async mode: in-thread Promise pool (runConcurrentSpecs).
+      //    - worker mode: sub-EAWorker threads (runConcurrentSpecsViaEAWorker),
+      //      one sub-thread per parallelizable spec (matches dynamic version).
+      if (concurrentSpecs.length > 0) {
+        if (configService.executeMode === 'worker') {
+          await this.runConcurrentSpecsViaEAWorker(concurrentSpecs, coreContext);
+        } else {
+          await this.runConcurrentSpecs(concurrentSpecs, coreContext);
+        }
+      }
+    }
+  }
+
+  // It-level concurrency pool: executes concurrent specs via a Promise.race pool
+  // with size = floor(maxConcurrency / suiteLevelConcurrency). Each spec runs the
+  // FULL hook chain. currentRunningSpec is re-bound before each await boundary.
+  async runConcurrentSpecs(concurrentSpecs: Array<StaticSpec>, coreContext: Core): Promise<void> {
+    const cService = coreContext.getDefaultService('config');
+    const sService = coreContext.getDefaultService('spec');
+    const suiteSvc = coreContext.getDefaultService('suite');
+    if (cService === null || sService === null || suiteSvc === null) {
+      return;
+    }
+    const configService = cService as ConfigService;
+    const specService = sService as SpecService;
+    const suiteService = suiteSvc as SuiteService;
+
+    // Narrow the nullable config counts to plain numbers via locals (ArkTS does not
+    // narrow field accesses inside ternaries, and `as number` on `number|null`
+    // yields a Double|Int union that is illegal in arithmetic).
+    const workerNumVal = configService.workerNum;
+    const parallelCountVal = configService.parallelSuitesCount;
+    const maxConcVal = configService.maxConcurrency;
+    let suiteLevelConcurrency: number = 1;
+    if (configService.executeMode === 'worker') {
+      if (workerNumVal !== null) {
+        suiteLevelConcurrency = workerNumVal;
+      }
+    } else {
+      if (parallelCountVal !== null) {
+        suiteLevelConcurrency = parallelCountVal;
+      }
+    }
+    let globalMaxConcurrency: number = 8;
+    if (maxConcVal !== null) {
+      globalMaxConcurrency = maxConcVal;
+    }
+    const itPoolSize = Math.max(1, Math.floor(globalMaxConcurrency / suiteLevelConcurrency));
+
+    const runOneSpec = async (specItem: StaticSpec, idx: number): Promise<void> => {
+      let breakOnError = this.isRun(coreContext);
+      if (breakOnError) {
+        return;
+      }
+      specService.setCurrentRunningSpec(specItem);
+      suiteService.setCurrentRunningSuite(this);
+      suiteService.setCurrentRunningSuiteDesc(suiteService.getRootSuite(), this, '');
+      await coreContext.fireEvents('spec', 'specStart');
+      try {
+        specService.setCurrentRunningSpec(specItem);
+        await this.runBeforeItSpecified(this.beforeItSpecified, specItem);
+        specService.setCurrentRunningSpec(specItem);
+        await this.runAsyncHookFunc(this.beforeEachIt, 'beforeEachIt');
+        specService.setCurrentRunningSpec(specItem);
+        await this.runAsyncHookFunc(this.beforeEach, 'beforeEach');
+        specService.setCurrentRunningSpec(specItem);
+        await specItem.asyncRun(coreContext);
+      } catch (e) {
+        await this.handleSpecError(specItem, e as Error, coreContext);
+      } finally {
+        specService.setCurrentRunningSpec(specItem);
+        await this.runAfterHooks(specItem);
+      }
+      specItem.setResult();
+      specService.setCurrentRunningSpec(specItem);
+      suiteService.setCurrentRunningSuite(this);
+      suiteService.setCurrentRunningSuiteDesc(suiteService.getRootSuite(), this, '');
+      await coreContext.fireEvents('spec', 'specDone');
+    };
+
+    let index = 0;
+    let running: Array<PoolEntry> = new Array<PoolEntry>();
+    const total = concurrentSpecs.length;
+
+    while (index < total || running.length > 0) {
+      while (running.length < itPoolSize && index < total) {
+        const entry = new PoolEntry();
+        const idx = index;
+        entry.promise = runOneSpec(concurrentSpecs[idx], idx)
+          .then(() => { entry.settled = true; })
+          .catch(() => { entry.settled = true; });
+        index++;
+        running.push(entry);
+      }
+      if (running.length > 0) {
+        const promises = running.map((e: PoolEntry) => e.promise);
+        await Promise.race(promises);
+        running = running.filter((e: PoolEntry) => !e.settled);
+      }
+    }
+  }
+
+  // It-level concurrency via sub-EAWorker threads (worker mode only).
+  // Each parallelizable spec runs in its own sub-EAWorker with
+  // assignedSuites=[this.description] + assignedSpecs=[specItem.description].
+  // The sub-EAWorker re-runs testsuite() (double-filtered to one spec) in
+  // serial mode (executeMode='serial' to avoid recursion) with the full hook
+  // chain. Results return via concurrency.MessageHandler; the parent merges
+  // the sub-worker's reportBuffer into its own for main-thread replay.
+  async runConcurrentSpecsViaEAWorker(concurrentSpecs: Array<StaticSpec>, coreContext: Core): Promise<void> {
+    const cService = coreContext.getDefaultService('config');
+    if (cService === null) {
+      return;
+    }
+    const configService = cService as ConfigService;
+    const specService = coreContext.getDefaultService('spec') as SpecService;
+    const reportMap = coreContext.getServices('report');
+    let ohReport: OhReport | null = null;
+    if (reportMap !== undefined) {
+      const r = reportMap.get('report');
+      if (r !== undefined) {
+        ohReport = r as OhReport;
+      }
+    }
+
+    const workerNumVal = configService.workerNum;
+    const maxConcVal = configService.maxConcurrency;
+    const suiteLevelConcurrency: number = workerNumVal !== null ? workerNumVal : 1;
+    const globalMaxConcurrency: number = maxConcVal !== null ? maxConcVal : 8;
+    const suiteSlotsHeld: number = this.isParallelizable ? suiteLevelConcurrency : 1;
+    const itWorkerBudget: number = Math.max(1, globalMaxConcurrency - suiteSlotsHeld + 1);
+
+    const testsuiteRef = SysTestKit.testsuiteRef;
+    const delegatorRef = SysTestKit.delegator;
+    const argsRef = ohReport !== null ? ohReport.abilityDelegatorArguments : null;
+    const suiteDesc = this.description;
+
+    if (testsuiteRef === null || delegatorRef === null || argsRef === null) {
+      // Defensive fallback: in-thread Promise pool if context is missing.
+      await this.runConcurrentSpecs(concurrentSpecs, coreContext);
+      return;
+    }
+    // Capture as non-null locals. ArkTS does not narrow `| null` across nested
+    // closures (especially after an `||` guard), so the closures below use these.
+    const ts: () => void = testsuiteRef!;
+    const dlg = delegatorRef!;
+    const args = argsRef!;
+
+    const runOneSpecViaEAWorker = (specItem: StaticSpec, idx: number): Promise<void> => {
+      return new Promise<void>((resolve: (value: PromiseLike<void>) => void, reject: (e: Error) => void) => {
+        const subWorker = new EAWorker(`parallel_it_${idx}_${specItem.description}`);
+        subWorker.start();
+        const currentCB = (msg: concurrency.Message) => {
+          const data = msg.getObject() as WorkerResultIF;
+          const summary = data.summary;
+          if (summary.failure > 0) {
+            specItem.fail = new Error(`spec "${specItem.description}" failed in sub-EAWorker`);
+          } else if (summary.error > 0) {
+            specItem.error = new Error(`spec "${specItem.description}" errored in sub-EAWorker`);
+          } else if (summary.ignore > 0) {
+            specItem.isSkip = true;
+            specItem.skipReason = `skipped in sub-EAWorker`;
+          }
+          if ((summary.failure > 0 || summary.error > 0) && specService !== null) {
+            specService.setStatus(true);
+          }
+          if (summary.duration > 0) {
+            specItem.duration = summary.duration;
+            this.duration = this.duration + summary.duration;
+          }
+          specItem.setResult();
+          // Merge sub-EAWorker's reportBuffer into parent's (parent is always in
+          // parallel/buffering mode in worker mode) for main-thread replay.
+          const subReportBuffer = data.reportBuffer;
+          if (ohReport !== null && ohReport.isParallelWorker && subReportBuffer.length > 0) {
+            const rep = ohReport!;
+            for (const entry of subReportBuffer) {
+              rep.reportBuffer.push(entry);
+            }
+          }
+          try {
+            subWorker.quit();
+          } catch (e) {
+            // ignore
+          }
+          resolve(Promise.resolve());
+        };
+        const msgHandler = new concurrency.MessageHandler(currentCB, subWorker);
+        subWorker.postTask(() => {
+          // Sub-EAWorker thread: fresh thread-local Core carrying the message handler.
+          const wCore = new Core();
+          wCore.msgHandle = msgHandler;
+          Core.instance!.set(wCore);
+          // Inline it-worker setup (mirrors hypiumParallelWorkerTestEA but forces
+          // executeMode='serial' so the single spec does not spawn more sub-workers).
+          const core = Core.getInstance();
+          const expectExtend = new ExpectExtend({ id: 'extend' });
+          const subOhReport = new OhReport({
+            delegator: dlg,
+            abilityDelegatorArguments: args,
+          });
+          SysTestKit.delegator = dlg;
+          SysTestKit.testsuiteRef = ts;
+          core.addService('expect', expectExtend);
+          core.init();
+          core.addService('report', subOhReport);
+          subOhReport.init(core);
+          core.subscribeEvent('spec', subOhReport);
+          core.subscribeEvent('suite', subOhReport);
+          core.subscribeEvent('task', subOhReport);
+          const cs = core.getDefaultService('config');
+          if (cs !== null) {
+            const conf = cs as ConfigService;
+            conf.setConfig(conf.translateParams(args.parameters));
+            if (conf.timeout === '') {
+              conf.timeout = '5000';
+            }
+            conf.assignedSuites = [suiteDesc];
+            conf.assignedSpecs = [specItem.description];
+            // CRITICAL: serial to avoid infinite sub-EAWorker recursion.
+            conf.executeMode = 'serial';
+            conf.itWorkerScriptUrl = null;
+          }
+          subOhReport.setParallelMode(true);
+          ts();
+          core.execute(dlg);
+        });
+        subWorker.setUncaughtExceptionHandler((e: Error) => {
+          specItem.error = e;
+          if (specService !== null) {
+            specService.setStatus(true);
+          }
+          specItem.setResult();
+          try {
+            subWorker.quit();
+          } catch (err) {
+            // ignore
+          }
+          reject(e);
+        });
+      });
+    };
+
+    // Promise.race pool scheduling with itWorkerBudget.
+    let index = 0;
+    let running: Array<PoolEntry> = new Array<PoolEntry>();
+    const total = concurrentSpecs.length;
+
+    while (index < total || running.length > 0) {
+      while (running.length < itWorkerBudget && index < total) {
+        const entry = new PoolEntry();
+        const idx = index;
+        entry.promise = runOneSpecViaEAWorker(concurrentSpecs[idx], idx)
+          .then(() => { entry.settled = true; })
+          .catch(() => { entry.settled = true; });
+        index++;
+        running.push(entry);
+      }
+      if (running.length > 0) {
+        const promises = running.map((e: PoolEntry) => e.promise);
+        await Promise.race(promises);
+        running = running.filter((e: PoolEntry) => !e.settled);
       }
     }
   }
@@ -292,27 +604,28 @@ class StaticSuite {
 
       suiteService.setCurrentRunningSuite(this);
       suiteService.suitesStack.push(this);
-      if (this.description !== '') {
+      // Skip suiteStart/suiteDone for empty suites (0 specs + 0 childSuites).
+      // This avoids noise from non-assigned suites in it-level sub-workers where
+      // testsuite() registers all describes but assignedSpecs filters out their specs.
+      const hasContent = this.specs.length > 0 || this.childSuites.length > 0;
+      if (this.description !== '' && hasContent) {
+        suiteService.setCurrentRunningSuiteDesc(suiteService.getRootSuite(), this, '');
         await coreContext.fireEvents('suite', 'suiteStart');
       }
 
-      try {
-        for (const hookItem of this.beforeAll) {
-          try {
-            await (hookItem as () => Promise<void>)();
-          } catch (error) {
-            if (error) {
-              const err = error as Error;
-              err.message += `, error in beforeAll function`;
-              throw err;
-            }
+      // beforeAll/afterAll run once on the main thread; worker threads skip them.
+      // In the EAWorker model the worker's Core has msgHandle set, so that distinguishes
+      // worker threads from the main thread.
+      const isWorkerThread = coreContext.msgHandle !== null;
+      if (!isWorkerThread) {
+        try {
+          await this.runAsyncHookFunc(this.beforeAll, 'beforeAll');
+        } catch (error) {
+          if (error) {
+            const err = error as Error;
+            console.error(`${TAG}${err.stack}`);
+            this.hookError = err;
           }
-        }
-      } catch (error) {
-        if (error) {
-          const err = error as Error;
-          console.error(`${TAG}${err.stack}`);
-          this.hookError = err;
         }
       }
 
@@ -330,26 +643,20 @@ class StaticSuite {
         await this.asyncRunChildSuites(coreContext);
       }
 
-      try {
-        for (const hookItem of this.afterAll) {
-          try {
-            await (hookItem as () => Promise<void>)();
-          } catch (error) {
-            if (error) {
-              const err = error as Error;
-              err.message += `, error in afterAll function`;
-              throw err;
-            }
+      if (!isWorkerThread) {
+        try {
+          await this.runAsyncHookFunc(this.afterAll, 'afterAll');
+        } catch (error) {
+          if (error) {
+            console.error(`${TAG}${(error as Error).stack}`);
+            this.hookError = error as Error;
+            specService.setStatus(true);
           }
         }
-      } catch (error) {
-        if (error) {
-          console.error(`${TAG}${(error as Error).stack}`);
-          this.hookError = error as Error;
-          specService.setStatus(true);
-        }
       }
-      if (this.description !== '') {
+      if (this.description !== '' && hasContent) {
+        suiteService.setCurrentRunningSuite(this);
+        suiteService.setCurrentRunningSuiteDesc(suiteService.getRootSuite(), this, '');
         await coreContext.fireEvents('suite', 'suiteDone');
         const currentRunningSuite = suiteService.suitesStack.pop();
         if (currentRunningSuite) {
@@ -357,6 +664,90 @@ class StaticSuite {
           suiteService.setCurrentRunningSuite(curSuite);
           suiteService.suitesStack.push(curSuite);
         }
+      }
+    }
+  }
+
+  // Worker parallel mode: execute only suites assigned to current worker, in order.
+  async parallelRun(coreContext: Core): Promise<void> {
+    const cService = coreContext.getDefaultService('config');
+    const spService = coreContext.getDefaultService('spec');
+    if (cService === null || spService === null) {
+      return;
+    }
+    const configService = cService as ConfigService;
+    const specService = spService as SpecService;
+    const rawAssigned = configService.assignedSuites;
+    const assignedSuites: string[] = rawAssigned !== null ? rawAssigned : new Array<string>();
+
+    const filteredSuites = this.childSuites.filter((suite: StaticSuite) => {
+      return assignedSuites.indexOf(suite.description) !== -1;
+    });
+
+    for (const suite of filteredSuites) {
+      if (configService.isBreakOnError() && specService.getStatus()) {
+        break;
+      }
+      await suite.asyncRun(coreContext);
+    }
+  }
+
+  // async mode: Promise concurrency pool executes parallelSuites, then non-parallelizable segment.
+  async asyncParallelRun(coreContext: Core): Promise<void> {
+    const cService = coreContext.getDefaultService('config');
+    const spService = coreContext.getDefaultService('spec');
+    const sService = coreContext.getDefaultService('suite');
+    if (cService === null || spService === null || sService === null) {
+      return;
+    }
+    const configService = cService as ConfigService;
+    const specService = spService as SpecService;
+    const suiteService = sService as SuiteService;
+    const maxConcVal = configService.maxConcurrency;
+    const maxConcurrency: number = maxConcVal !== null ? maxConcVal : 8;
+
+    const nonParallelizableDescs = suiteService.collectTopLevelNonParallelizableSuites(this, configService);
+
+    const parallelSuites = this.childSuites.filter((suite: StaticSuite) => {
+      return nonParallelizableDescs.indexOf(suite.description) === -1;
+    });
+    const nonParallelizableSuites = this.childSuites.filter((suite: StaticSuite) => {
+      return nonParallelizableDescs.indexOf(suite.description) !== -1;
+    });
+
+    // Record suite-level concurrency count for it-level pool sizing.
+    configService.parallelSuitesCount = parallelSuites.length;
+
+    await this.runConcurrentSuites(parallelSuites, maxConcurrency, coreContext);
+
+    for (const suite of nonParallelizableSuites) {
+      if (configService.isBreakOnError() && specService.getStatus()) {
+        break;
+      }
+      await suite.asyncRun(coreContext);
+    }
+  }
+
+  // Concurrency pool: limit simultaneously pending suite Promises to maxConcurrency.
+  async runConcurrentSuites(suites: Array<StaticSuite>, maxConcurrency: number, coreContext: Core): Promise<void> {
+    const total = suites.length;
+    let index = 0;
+    let running: Array<PoolEntry> = new Array<PoolEntry>();
+
+    while (index < total || running.length > 0) {
+      while (running.length < maxConcurrency && index < total) {
+        const entry = new PoolEntry();
+        const idx = index;
+        entry.promise = suites[idx].asyncRun(coreContext)
+          .then(() => { entry.settled = true; })
+          .catch(() => { entry.settled = true; });
+        index++;
+        running.push(entry);
+      }
+      if (running.length > 0) {
+        const promises = running.map((e: PoolEntry) => e.promise);
+        await Promise.race(promises);
+        running = running.filter((e: PoolEntry) => !e.settled);
       }
     }
   }

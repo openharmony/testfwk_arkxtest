@@ -17,18 +17,19 @@
 import { Core } from './core';
 import { AnyType, HookFuncType, ItfnType } from './module/types/common';
 import { AssertMatcher } from './module/service/ExpectService';
+import { SuiteOptions, ItOptions } from './interface';
 
-const hypiumDescribe: (desc: string, func: () => void) => void = (desc: string, func: () => void): void => {
+const hypiumDescribe: (desc: string, optionsOrFunc: SuiteOptions | (() => void), func?: (() => void)) => void = (desc: string, optionsOrFunc: SuiteOptions | (() => void), func?: (() => void)): void => {
   const core = Core.getInstance();
   if (core) {
-    return (core as Core).describe(desc, func);
+    return (core as Core).describe(desc, optionsOrFunc, func);
   }
 };
 
-const hypiumIt: (desc: string, filter: int, func: ItfnType, timeout?: number, tag?: string) => void = (desc: string, filter: int, func: ItfnType, timeout?: number, tag?: string): void => {
+const hypiumIt: (desc: string, filter: int, func: ItfnType, arg4?: number | ItOptions, arg5?: string) => void = (desc: string, filter: int, func: ItfnType, arg4?: number | ItOptions, arg5?: string): void => {
   const core = Core.getInstance();
   if (core) {
-    return (core as Core).it(desc, filter, func, timeout, tag);
+    return (core as Core).it(desc, filter, func, arg4, arg5);
   }
 };
 const hypiumBeforeItSpecified: (itDescs: string | string[], func: HookFuncType) => void = (itDescs: string | string[], func: HookFuncType): void => {

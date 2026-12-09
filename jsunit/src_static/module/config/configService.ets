@@ -45,6 +45,14 @@ class ConfigService {
   public coreContext: Core;
   private filterParam: FilterParamIF | null;
   public testTag: Array<Array<string>> = []
+  // Concurrent execution config
+  public executeMode: string;   // 'serial' | 'worker' | 'async'
+  public maxConcurrency: number | null;  // Concurrency (Worker count / Promise pool size); null = use default
+  public assignedSuites: string[] | null;  // Suites assigned to current worker in worker mode
+  public assignedSpecs: string[] | null;   // Specs assigned to current it-level sub-worker (worker mode only)
+  public parallelSuitesCount: number | null;  // async mode: number of concurrently running top-level describes
+  public workerNum: number | null;  // worker mode: number of Worker threads
+  public itWorkerScriptUrl: string | null;  // worker mode: sub-Worker script URL for it-level concurrency
   constructor(attr: ServiceAttrIF) {
     this.id = attr.id;
     this.random = false;
@@ -71,6 +79,13 @@ class ConfigService {
     this.filterParam = null;
     this.coreContext = new Core();
     this.testTag = [];
+    this.executeMode = 'serial';
+    this.maxConcurrency = null;
+    this.assignedSuites = null;
+    this.assignedSpecs = null;
+    this.parallelSuitesCount = null;
+    this.workerNum = null;
+    this.itWorkerScriptUrl = null;
   }
 
   init(coreContext: Core): void {
@@ -233,6 +248,22 @@ class ConfigService {
       }
       if (params.runSkipped) {
         this.runSkipped = params.runSkipped as string;
+      }
+      // Concurrent execution mode parameter parsing: -s executeMode serial|worker|async
+      const executeModeParam = params.executeMode;
+      if (executeModeParam === 'worker') {
+        this.executeMode = 'worker';
+      } else if (executeModeParam === 'async') {
+        this.executeMode = 'async';
+      } else {
+        this.executeMode = 'serial';
+      }
+      // -s maxConcurrency N
+      if (params.maxConcurrency !== undefined && params.maxConcurrency !== '' && params.maxConcurrency !== null) {
+        const n = Number(params.maxConcurrency);
+        if (n > 0) {
+          this.maxConcurrency = n;
+        }
       }
       this.random = params.random === 'true' ? true : false;
       this.filterParam = {
@@ -492,6 +523,10 @@ class ConfigService {
           targetParams.runSkipped = parameters[key];
         } else if (newKey === 'tag') {
           targetParams.tag = parameters[key];
+        } else if (newKey === 'executeMode') {
+          targetParams.executeMode = parameters[key];
+        } else if (newKey === 'maxConcurrency') {
+          targetParams.maxConcurrency = parameters[key];
         }
       }
     }

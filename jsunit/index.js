@@ -56,7 +56,7 @@ class Hypium {
             return Hypium.hypiumAsyncTest(abilityDelegator, abilityDelegatorArguments, testsuite);
         }
         if (executeMode === 'worker') {
-            const scriptURL = "entry_test/ets/__parallelWorker.ts";
+            const scriptURL = "entry_test/ets/worker/__parallelWorker.ets";
             console.info(`${TAG} zzzzzz hypiumTest → hypiumParallelTest, scriptURL=${scriptURL}`);
             return Hypium.hypiumParallelTest(abilityDelegator, abilityDelegatorArguments, testsuite, scriptURL);
         }
@@ -140,6 +140,7 @@ class Hypium {
         const rootSuite = suiteService.rootSuite;
 
         // 触发 taskStart 事件
+        const asyncStartTime = await SysTestKit.getRealTime();
         await core.fireEvents('task', 'taskStart');
         console.info(`${TAG} zzzzzz hypiumAsyncTest taskStart fired`);
 
@@ -147,14 +148,13 @@ class Hypium {
         console.info(`${TAG} zzzzzz hypiumAsyncTest → asyncParallelRun START`);
         await rootSuite.asyncParallelRun(core);
         console.info(`${TAG} zzzzzz hypiumAsyncTest → asyncParallelRun DONE`);
+        const asyncEndTime = await SysTestKit.getRealTime();
 
         // 聚合 summary
         const summary = suiteService.getSummary();
         console.info(`${TAG} async summary: ${JSON.stringify(summary)}`);
         console.info(`${TAG} zzzzzz hypiumAsyncTest summary=${JSON.stringify(summary)}`);
 
-        await core.fireEvents('task', 'taskDone');
-        console.info(`${TAG} zzzzzz hypiumAsyncTest taskDone fired`);
 
         // 输出最终结果
         const hasFailure = summary.failure > 0 || summary.error > 0;
@@ -164,13 +164,14 @@ class Hypium {
             ', Error: ' + summary.error +
             ', Pass: ' + summary.pass +
             ', Ignore: ' + summary.ignore +
-            '\n' + `${PrintTag.OHOS_REPORT_CODE}: ` + (hasFailure ? -1 : 0) + '\n';
+            '\n' + `${PrintTag.OHOS_REPORT_CODE}: ` + (hasFailure ? -1 : 0) +
+            '\n' + `${PrintTag.OHOS_REPORT_STATUS}: taskconsuming=` + (asyncEndTime - asyncStartTime) + '\n';
         console.info(`${message}`);
         abilityDelegator.printSync(message);
 
         console.info(`${TAG}, [end] async test`);
         console.info(`${TAG} zzzzzz hypiumAsyncTest EXIT → finishTest`);
-        abilityDelegator.finishTest('async test finished!!!', 0, () => { });
+        abilityDelegator.finishTest('your test finished!!!', 0, () => { });
     }
 
     /**
@@ -237,7 +238,7 @@ class Hypium {
 
         if (allSuiteDescs.length === 0) {
             console.info(`${TAG}, no suites found, finishing`);
-            abilityDelegator.finishTest('parallel test finished (no suites)!!!', 0, () => { });
+            abilityDelegator.finishTest('your test finished!!!', 0, () => { });
             return;
         }
         if (parallelSuiteDescs.length === 0) {
@@ -248,7 +249,7 @@ class Hypium {
             await core.fireEvents('task', 'taskStart');
             await suiteService.runSerialPhase(suiteService.rootSuite, core);
             await core.fireEvents('task', 'taskDone');
-            abilityDelegator.finishTest('parallel test finished (all non-parallelizable)!!!', 0, () => { });
+            abilityDelegator.finishTest('your test finished!!!', 0, () => { });
             return;
         }
         if (parallelSuiteDescs.length === 1 || workerNum <= 1) {
@@ -297,7 +298,7 @@ class Hypium {
             }
             Hypium.applyDurationToSuites(suiteService, allResults, workerDuration);
             await core.fireEvents('task', 'taskDone');
-            abilityDelegator.finishTest('parallel test finished (single worker)!!!', 0, () => { });
+            abilityDelegator.finishTest('your test finished!!!', 0, () => { });
             return;
         }
 
@@ -402,10 +403,10 @@ class Hypium {
             abilityDelegator.printSync(message);
             console.info(`${TAG}, [end] parallel test`);
             console.info(`${TAG} zzzzzz hypiumParallelTest EXIT → finishTest`);
-            abilityDelegator.finishTest('parallel test finished!!!', 0, () => { });
+            abilityDelegator.finishTest('your test finished!!!', 0, () => { });
         } catch (e) {
             console.error(`${TAG}, parallel test error: ${JSON.stringify(e)}`);
-            abilityDelegator.finishTest('parallel test error finished!!!', 0, () => { });
+            abilityDelegator.finishTest('your test finished!!!', 0, () => { });
         }
     }
 
@@ -434,8 +435,9 @@ class Hypium {
             const workerName = `parallel_worker_${workerIdx}`;
             console.info(`${TAG}, createParallelWorkerPromise ${workerName}, assigned=${JSON.stringify(assignedSuites)}`);
             console.info(`${TAG} zzzzzz createParallelWorkerPromise ${workerName}, assigned=${JSON.stringify(assignedSuites)}`);
-
+            console.info(`${TAG}, zzzzzzzzzzzzz  createParallelWorkerPromise bigin !!!!!!!   ` + workerScriptUrl)
             const workerInstance = new worker.ThreadWorker(workerScriptUrl, { name: workerName });
+            console.info(`${TAG}, createParallelWorkerPromise over!!!!!!!`)
 
             workerInstance.onmessage = function (e) {
                 console.info(`${TAG}, receive data from ${workerName}: ${JSON.stringify(e.data)}`);

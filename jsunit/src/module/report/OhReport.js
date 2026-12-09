@@ -130,15 +130,16 @@ class OhReport {
     }
   }
 
-  async suiteStart() {
+  async suiteStart(suiteItem) {
     if (this.abilityDelegatorArguments !== null) {
+      const suite = suiteItem || this.suiteService.getCurrentRunningSuite();
       let specArr = [];
-      this.suiteService.getAllChildSuiteNum(this.suiteService.getCurrentRunningSuite(), specArr);
+      this.suiteService.getAllChildSuiteNum(suite, specArr);
       let message = '\n' + `${PrintTag.OHOS_REPORT_SUM}: ` + specArr.length;
-      this.suiteService.setCurrentRunningSuiteDesc(this.suiteService.getRootSuite(), this.suiteService.getCurrentRunningSuite(), '');
+      this.suiteService.setCurrentRunningSuiteDesc(this.suiteService.getRootSuite(), suite, '');
       message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: class=` + this.suiteService.getCurrentRunningSuiteDesc() + '\n';
-      if (this.suiteService.currentRunningSuite.isSkip) {
-        message += `${PrintTag.OHOS_REPORT_STATUS}: skipReason=` + this.suiteService.currentRunningSuite.skipReason + '\n';
+      if (suite.isSkip) {
+        message += `${PrintTag.OHOS_REPORT_STATUS}: skipReason=` + suite.skipReason + '\n';
       }
       if (SysTestKit.workerPort !== null) {
         message += `${PrintTag.OHOS_REPORT_STATUS}: currentWorkerName=` + this.currentThreadName;
@@ -150,17 +151,17 @@ class OhReport {
       } else {
         await SysTestKit.print(message);
       }
-      console.info(`${TAG}${this.suiteService.getCurrentRunningSuite().description} suiteStart print success`);
+      console.info(`${TAG}${suite.description} suiteStart print success`);
     }
   }
 
-  async suiteDone() {
+  async suiteDone(suiteItem) {
     if (this.abilityDelegatorArguments !== null) {
-      const currentRunningSuite = this.suiteService.getCurrentRunningSuite();
+      const currentRunningSuite = suiteItem || this.suiteService.getCurrentRunningSuite();
       this.suiteService.setCurrentRunningSuiteDesc(this.suiteService.getRootSuite(), currentRunningSuite, '');
       let message = '\n' + `${PrintTag.OHOS_REPORT_STATUS}: class=` + this.suiteService.getCurrentRunningSuiteDesc();
-      if (this.suiteService.currentRunningSuite.isSkip && this.suiteService.currentRunningSuite.skipReason !== '') {
-        message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: skipReason=` + this.suiteService.currentRunningSuite.skipReason;
+      if (currentRunningSuite.isSkip && currentRunningSuite.skipReason !== '') {
+        message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: skipReason=` + currentRunningSuite.skipReason;
       }
       const isPromiseError = currentRunningSuite.isPromiseError;
       if (isPromiseError) {
@@ -188,7 +189,8 @@ class OhReport {
   async specStart(specItem) {
     if (this.abilityDelegatorArguments !== null) {
       const spec = specItem || this.specService.currentRunningSpec;
-      let message = '\n' + `${PrintTag.OHOS_REPORT_STATUS}: class=` + this.suiteService.getCurrentRunningSuiteDesc();
+      const suiteDesc = (specItem && specItem._suiteDesc) ? specItem._suiteDesc : this.suiteService.getCurrentRunningSuiteDesc();
+      let message = '\n' + `${PrintTag.OHOS_REPORT_STATUS}: class=` + suiteDesc;
       message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: current=` + (++this.index);
       message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: id=JS`;
       message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: numtests=` + this.specService.getTestTotal();
@@ -203,8 +205,8 @@ class OhReport {
       }
       console.info(`${message}`);
       if (this.isParallelWorker) {
-        console.info(`${TAG} zzzzzz OhReport.specStart BUFFER suiteDesc="${this.suiteService.getCurrentRunningSuiteDesc()}", spec="${spec.description}"`);
-        this.reportBuffer.push({ type: 'specStart', suiteDesc: this.suiteService.getCurrentRunningSuiteDesc(), messages: [message] });
+        console.info(`${TAG} zzzzzz OhReport.specStart BUFFER suiteDesc="${suiteDesc}", spec="${spec.description}"`);
+        this.reportBuffer.push({ type: 'specStart', suiteDesc: suiteDesc, messages: [message] });
       } else {
         await SysTestKit.print(message);
       }
@@ -250,7 +252,7 @@ class OhReport {
 
   appendHookErrors(spec) {
     let result = '';
-    if (spec && spec.hookErr && spec.hookError.length > 0) {
+    if (spec && spec.hookError && spec.hookError.length > 0) {
       for (const hookErr of spec.hookError) {
         result += `${PrintTag.OHOS_REPORT_STATUS}: hookError=` + hookErr?.message + '\n';
       }
@@ -261,7 +263,8 @@ class OhReport {
   async specDone(specItem) {
     if (this.abilityDelegatorArguments !== null) {
       const spec = specItem || this.specService.currentRunningSpec;
-      let message = '\n' + `${PrintTag.OHOS_REPORT_STATUS}: class=` + this.suiteService.getCurrentRunningSuiteDesc();
+      const suiteDesc = (specItem && specItem._suiteDesc) ? specItem._suiteDesc : this.suiteService.getCurrentRunningSuiteDesc();
+      let message = '\n' + `${PrintTag.OHOS_REPORT_STATUS}: class=` + suiteDesc;
       message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: current=` + (this.index);
       message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: id=JS`;
       message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: numtests=` + this.specService.getTestTotal();
@@ -277,10 +280,10 @@ class OhReport {
       console.info(`\n${messageStack}`);
       console.info(`\n${messageCode}`);
       if (this.isParallelWorker) {
-        console.info(`${TAG} zzzzzz OhReport.specDone BUFFER suiteDesc="${this.suiteService.getCurrentRunningSuiteDesc()}", spec="${spec.description}", resultCode=${resultCode}`);
+        console.info(`${TAG} zzzzzz OhReport.specDone BUFFER suiteDesc="${suiteDesc}", spec="${spec.description}", resultCode=${resultCode}`);
         this.reportBuffer.push({
           type: 'specDone',
-          suiteDesc: this.suiteService.getCurrentRunningSuiteDesc(),
+          suiteDesc: suiteDesc,
           messages: [message, messageStack, messageCode],
           resultCode: resultCode
         });

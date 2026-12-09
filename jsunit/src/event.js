@@ -48,15 +48,15 @@ class SuiteEvent {
         this.eventMonitors.push(service);
     }
 
-    async suiteStart() {
+    async suiteStart(suiteItem) {
         for (const monitor of this.eventMonitors) {
-            await monitor['suiteStart']();
+            await monitor['suiteStart'](suiteItem);
         }
     }
 
-    async suiteDone() {
+    async suiteDone(suiteItem) {
         for (const monitor of this.eventMonitors) {
-            await monitor['suiteDone']();
+            await monitor['suiteDone'](suiteItem);
         }
     }
 }

@@ -46,6 +46,39 @@ export interface ConfigIf {
   skipMessage?: string;
   runSkipped?: string;
   tag?: string;
+  executeMode?: string;
+  maxConcurrency?: string;
+}
+
+// Options for describe(desc, options, func) signature.
+// parallelizable: false marks the describe as non-parallelizable (excluded from concurrent pool).
+export interface SuiteOptions {
+  parallelizable?: boolean;
+}
+
+// Options for it(name, attr, fn, opt) signature.
+// parallelizable: true marks the spec as parallelizable (participates in concurrent pool);
+// false (default) marks it as serial (only effective when executeMode is 'async' or 'worker').
+export interface ItOptions {
+  timeout?: number;
+  tag?: string;
+  parallelizable?: boolean;
+}
+
+// Buffered report entry produced by OhReport in parallel worker mode.
+export interface ReportBufferEntryIF {
+  type: string;
+  suiteDesc: string;
+  messages: string[];
+  resultCode?: byte;
+}
+
+// Result posted by a parallel (sub-)worker back to its parent thread.
+export interface WorkerResultIF {
+  currentThreadName: string;
+  summary: TestcaseSummaryIF;
+  reportBuffer: ReportBufferEntryIF[];
+  assignedSuites: string[];
 }
 
 export interface StaticServiceIF {
@@ -57,6 +90,7 @@ export interface StaticSpecIF {
   fi: int;
   fn?: () => void;
   asyncFn?: (() => Promise<void>) | ((params: AnyType) => Promise<void>);
+  isParallelizable?: boolean;
 }
 
 export interface ServiceAttrIF {
@@ -165,7 +199,7 @@ export interface FilterParamIF {
 
 export interface ApiIF {
   name: string;
-  describe?: (desc: string, func: () => void) => void;
+  describe?: (desc: string, optionsOrFunc: SuiteOptions | (() => void), func?: (() => void)) => void;
   xdescribe?: (desc: string, func: () => void, reason: string) => void;
   beforeItSpecified?: (itDescs: string | string[], func: HookFuncType) => void;
   afterItSpecified?: (itDescs: string | string[], func: HookFuncType) => void;
@@ -175,7 +209,7 @@ export interface ApiIF {
   afterAll?: (func: HookFuncType) => void;
   afterEach?: (func: HookFuncType) => void;
   afterEachIt?: (func: HookFuncType) => void;
-  it?: (desc: string,  filter: int, func: ItfnType, timeout?: number, tag?: string) => void;
+  it?: (desc: string,  filter: int, func: ItfnType, arg4?: number | ItOptions, arg5?: string) => void;
   xit?: (desc: string, filter: int, func: ItfnType, reason: string) => void;
   expect?: (actualValue?: AnyType) => AssertMatcher;
 }

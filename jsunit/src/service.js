@@ -427,6 +427,7 @@ class SuiteService {
             const specService = coreContext.getDefaultService('spec');
             for (const specItem of suite.specs) {
                 specService.setCurrentRunningSpec(specItem);
+                specItem._suiteDesc = suite.description;
                 if (error instanceof AssertException) {
                     specItem.fail = error;
                 } else {
@@ -842,11 +843,17 @@ SuiteService.Suite = class {
         }
 
         const specService = coreContext.getDefaultService('spec');
+        const suiteService = coreContext.getDefaultService('suite');
         const isAsyncConcurrent = configService.executeMode === 'async';
 
         // 1. Serial segment: execute all non-parallelizable specs in order (original logic)
         for (let specItem of serialSpecs) {
             specService.setCurrentRunningSpec(specItem);
+            specItem._suiteDesc = this.description;
+            if (suiteService) {
+                suiteService.setCurrentRunningSuite(this);
+                suiteService.setCurrentRunningSuiteDesc(suiteService.getRootSuite(), this, '');
+            }
             // break-on-error mode: if case has problem, return directly, don't execute subsequent it
             let isBreakOnError = this.isRun(coreContext);
             if (isBreakOnError) {
@@ -873,6 +880,11 @@ SuiteService.Suite = class {
                 await this.runAfterHooks(specItem);
             }
             specItem.setResult();
+            specService.setCurrentRunningSpec(specItem);
+            if (suiteService) {
+                suiteService.setCurrentRunningSuite(this);
+                suiteService.setCurrentRunningSuiteDesc(suiteService.getRootSuite(), this, '');
+            }
             console.info(`${TAG} asyncRunSpecs:specDone 1`);
             await coreContext.fireEvents('spec', 'specDone', specItem);
             console.info(`${TAG} asyncRunSpecs:specDone end`);
@@ -931,6 +943,13 @@ SuiteService.Suite = class {
                 console.info(`${TAG} runConcurrentSpecs: breakOnError, skip spec[${idx}] "${specItem.description}"`);
                 return;
             }
+            specItem._suiteDesc = this.description;
+            specService.setCurrentRunningSpec(specItem);
+            const suiteSvc = coreContext.getDefaultService('suite');
+            if (suiteSvc) {
+                suiteSvc.setCurrentRunningSuite(this);
+                suiteSvc.setCurrentRunningSuiteDesc(suiteSvc.getRootSuite(), this, '');
+            }
             await coreContext.fireEvents('spec', 'specStart', specItem);
             try {
                 // Re-bind currentRunningSpec before each phase that may invoke expect().
@@ -952,6 +971,11 @@ SuiteService.Suite = class {
                 await this.runAfterHooks(specItem);
             }
             specItem.setResult();
+            specService.setCurrentRunningSpec(specItem);
+            if (suiteSvc) {
+                suiteSvc.setCurrentRunningSuite(this);
+                suiteSvc.setCurrentRunningSuiteDesc(suiteSvc.getRootSuite(), this, '');
+            }
             await coreContext.fireEvents('spec', 'specDone', specItem);
             // In concurrent mode, do NOT clear currentRunningSpec to null:
             // another concurrent spec's expect() may still read it.
@@ -1192,7 +1216,9 @@ SuiteService.Suite = class {
 
         suiteService.setCurrentRunningSuite(this);
         suiteService.suitesStack.push(this);
-        if (this.description !== '') {
+        const hasContent = this.specs.length > 0 || this.childSuites.length > 0;
+        if (this.description !== '' && hasContent) {
+            suiteService.setCurrentRunningSuiteDesc(suiteService.getRootSuite(), this, '');
             await coreContext.fireEvents('suite', 'suiteStart', this);
         }
 
@@ -1234,8 +1260,10 @@ SuiteService.Suite = class {
             console.info(`${TAG} zzzzzz asyncRun SKIP afterAll (worker thread) suite "${this.description}"`);
         }
 
-        if (this.description !== '') {
-            await coreContext.fireEvents('suite', 'suiteDone');
+        if (this.description !== '' && hasContent) {
+            suiteService.setCurrentRunningSuite(this);
+            suiteService.setCurrentRunningSuiteDesc(suiteService.getRootSuite(), this, '');
+            await coreContext.fireEvents('suite', 'suiteDone', this);
             let childSuite = suiteService.suitesStack.pop();
             let currentRunningSuite = suiteService.suitesStack.pop();
             suiteService.setCurrentRunningSuite(currentRunningSuite);
@@ -1787,8 +1815,9 @@ class ReportService {
         console.info(`${TAG}[start] start run suites`);
     }
 
-    async suiteStart() {
-        console.info(`${TAG}[suite start]${this.suiteService.getCurrentRunningSuite().description}`);
+    async suiteStart(suiteItem) {
+        const suite = suiteItem || this.suiteService.getCurrentRunningSuite();
+        console.info(`${TAG}[suite start]${suite.description}`);
     }
 
     async specStart(specItem) {
@@ -1821,8 +1850,8 @@ class ReportService {
         this.formatPrint(spec.error, msg);
     }
 
-    suiteDone() {
-        let suite = this.suiteService.currentRunningSuite;
+    suiteDone(suiteItem) {
+        let suite = suiteItem || this.suiteService.currentRunningSuite;
         let message = suite.hookError ? `, ${suite.hookError?.message}` : '';
         console.info(`[suite end] ${suite.description} consuming ${suite.duration} ms${message}`);
     }

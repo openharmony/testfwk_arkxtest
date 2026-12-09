@@ -15,7 +15,7 @@
  */
 
 import abilityDelegatorRegistry from '@ohos.app.ability.abilityDelegatorRegistry';
-import { ServiceAttrIF, TestcaseSummaryIF, ItItemIF, ConfigIf, DryrunResultIF, ApiIF } from '../../interface';
+import { ServiceAttrIF, TestcaseSummaryIF, ItItemIF, ConfigIf, DryrunResultIF, ApiIF, SuiteOptions } from '../../interface';
 import { StaticSuite } from './StaticSuite';
 import { StaticSpec } from './StaticSpec';
 import { TAG } from '../../Constant';
@@ -65,13 +65,22 @@ class SuiteService {
     };
   }
 
-  describe(desc: string, func: () => void): void {
+  describe(desc: string, optionsOrFunc: SuiteOptions | (() => void), func?: (() => void)): void {
     const core = this.coreContext;
     if (core) {
       const cc = core as Core;
       const cService = cc.getDefaultService('config');
       if (cService !== null) {
         const configService = cService as ConfigService;
+        // Disambiguate describe(desc, func) vs describe(desc, options, func)
+        let options: SuiteOptions = {};
+        let callback: () => void = (): void => {};
+        if (func !== undefined && func !== null) {
+          options = optionsOrFunc as SuiteOptions;
+          callback = func as () => void;
+        } else {
+          callback = optionsOrFunc as () => void;
+        }
         if (
           this.suitesStack.some((suite: StaticSuite) => {
             return suite.description === desc;
@@ -92,6 +101,12 @@ class SuiteService {
           }
         }
         const suite = new StaticSuite({ description: desc });
+        // Parse options.parallelizable
+        if (options.parallelizable === true) {
+          suite.isParallelizable = true;
+        } else if (options.parallelizable === false) {
+          suite.isParallelizable = false;
+        }
         if (this.isSkipSuite) {
           suite.isSkip = true;
           suite.skipReason = this.suiteSkipReason;
@@ -111,10 +126,10 @@ class SuiteService {
         this.currentRunningSuite = suite;
         this.suitesStack.push(suite);
         try {
-          func()
+          callback()
         } catch (err) {
-          console.info(`${TAG} describe ${desc} 执行报错： ${err.message}`);
-          console.info(`${err.stack}`);
+          console.info(`${TAG} describe ${desc} 执行报错： ${(err as Error).message}`);
+          console.info(`${(err as Error).stack}`);
         }
         this.suitesStack.pop();
 
@@ -307,8 +322,8 @@ class SuiteService {
           description: suite.description + '#' + itItem.description,
           result: -3,
         };
-        if (this.msgHandle) {    
-          let msgHandle:concurrency.MessageHandler = this.msgHandle as concurrency.MessageHandler
+        if (this.msgHandle !== null) {
+          const msgHandle = this.msgHandle as concurrency.MessageHandler;
           itInfo.currentThreadName = msgHandle.getWorker().getName();
         }
         obj.itItemList.push(itInfo);
@@ -387,7 +402,14 @@ class SuiteService {
         const isError = specS.getStatus();
         const isBreaKOnError = breakOnError && isError;
 
-        const childrenSuite = rootSuite.childSuites as Array<StaticSuite>;
+        // In worker mode with assignedSuites, only count suites assigned to this worker.
+        let childrenSuite = rootSuite.childSuites as Array<StaticSuite>;
+        if (configS.executeMode === 'worker' && configS.assignedSuites !== null && (configS.assignedSuites as string[]).length > 0) {
+          const assigned = configS.assignedSuites as string[];
+          childrenSuite = (rootSuite.childSuites as Array<StaticSuite>).filter((suite: StaticSuite) => {
+            return assigned.indexOf(suite.description) !== -1;
+          });
+        }
         for (const suiteItem of childrenSuite) {
           this.traversalResults(suiteItem, obj, isBreaKOnError);
         }
@@ -564,7 +586,14 @@ class SuiteService {
         }
         let asyncExecute = async () => {
           await core.fireEvents('task', 'taskStart');
-          await this.rootSuite.asyncRun(core);
+          // Mode-based dispatch: worker -> parallelRun, async -> asyncParallelRun, serial -> asyncRun
+          if (configService.executeMode === 'worker' && configService.assignedSuites !== null) {
+            await this.rootSuite.parallelRun(core);
+          } else if (configService.executeMode === 'async') {
+            await this.rootSuite.asyncParallelRun(core);
+          } else {
+            await this.rootSuite.asyncRun(core);
+          }
         };
         asyncExecute().then(async () => {
           await core.fireEvents('task', 'taskDone');
@@ -573,12 +602,69 @@ class SuiteService {
     }
   }
 
+  // Get all top-level suite description names (for main thread suite discovery / distribution).
+  getAllTopLevelSuiteDescs(): string[] {
+    const result: string[] = [];
+    for (const suite of this.rootSuite.childSuites) {
+      if (suite.description !== '') {
+        result.push(suite.description);
+      }
+    }
+    return result;
+  }
+
+  // Collect top-level non-parallelizable describes (including upward propagation):
+  // a top-level describe is non-parallelizable if it is marked parallelizable=false
+  // or has any non-parallelizable descendant.
+  collectTopLevelNonParallelizableSuites(rootSuite: StaticSuite, configService: ConfigService): string[] {
+    const nonParallelizableTopLevel: string[] = [];
+    for (const suite of rootSuite.childSuites) {
+      const isNonParallelizable = suite.isParallelizable === false || this.hasNonParallelizableDescendant(suite);
+      if (isNonParallelizable) {
+        nonParallelizableTopLevel.push(suite.description);
+      }
+    }
+    return nonParallelizableTopLevel;
+  }
+
+  // Check if a suite's descendants have a non-parallelizable mark (upward propagation).
+  hasNonParallelizableDescendant(suite: StaticSuite): boolean {
+    for (const childSuite of suite.childSuites) {
+      if (childSuite.isParallelizable === false) {
+        return true;
+      }
+      if (this.hasNonParallelizableDescendant(childSuite)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Worker mode: main thread executes non-parallelizable describes after workers complete.
+  async runSerialPhase(rootSuite: StaticSuite, coreContext: Core): Promise<void> {
+    const configService = coreContext.getDefaultService('config') as ConfigService;
+    const specService = coreContext.getDefaultService('spec') as SpecService;
+    if (configService === null || specService === null) {
+      return;
+    }
+    const nonParallelizableDescs = this.collectTopLevelNonParallelizableSuites(rootSuite, configService);
+    const nonParallelizableSuites = rootSuite.childSuites.filter((suite: StaticSuite) => {
+      return nonParallelizableDescs.indexOf(suite.description) !== -1;
+    });
+    for (const suite of nonParallelizableSuites) {
+      if (configService.isBreakOnError() && specService.getStatus()) {
+        break;
+      }
+      await suite.asyncRun(coreContext);
+    }
+  }
+
   apis(): ApiIF {
     const _this = this;
     return {
       name: 'SuiteService',
-      describe: (desc: string, func: () => void) => {
-        return _this.describe(desc, func);
+      describe: (desc: string, optionsOrFunc: SuiteOptions | (() => void), func?: (() => void)) => {
+        return _this.describe(desc, optionsOrFunc, func);
       },
       xdescribe: (desc: string, func: () => void, reason: string) => {
         return _this.xdescribe(desc, func, reason);
