@@ -328,15 +328,21 @@ class OhReport {
               resultCode = -1;
             } else if (fail) {
               let failStack = '';
-              if (fail.message) {
-                failStack = fail.message.slice(0, MAX_MESSAGE_LENGTH);
+              const fStack = fail.stack;
+              if (fStack) {
+                failStack = fStack.slice(0, -1);
+              }
+              let failMsg = '';
+              const fMsg = fail.message;
+              if (fMsg) {
+                failMsg = fMsg.slice(0, MAX_MESSAGE_LENGTH);
               }
               messageStack += `${PrintTag.OHOS_REPORT_STATUS}: stack=` + failStack;
               messageCode += `${PrintTag.OHOS_REPORT_STATUS}: stream=`;
               messageCode +=
                 currentRunningSpec.expectMsg !== ''
-                  ? `message: ${currentRunningSpec.expectMsg}, Error in ${currentRunningSpec.description}, ${failStack}`
-                  : `Error in ${currentRunningSpec.description}, ${failStack}`;
+                  ? `message: ${currentRunningSpec.expectMsg}, Error in ${currentRunningSpec.description}, ${failMsg}`
+                  : `Error in ${currentRunningSpec.description}, ${failMsg}`;
               messageCode += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: test=` + currentRunningSpec.description;
               messageCode += '\n' + `${PrintTag.OHOS_REPORT_STATUS_CODE}: -2` + '\n';
               resultCode = -2;
@@ -363,6 +369,8 @@ class OhReport {
             messageCode += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: currentWorkerName= ` + this.currentThreadName;
           }
           console.info(`${message}`);
+          console.info(`\n${messageStack}`);
+          console.info(`\n${messageCode}`);
           if (this.isParallelWorker) {
             this.reportBuffer.push({
               type: 'specDone',
@@ -371,8 +379,9 @@ class OhReport {
               resultCode: resultCode
             });
           } else {
-            let totalMsg = message + '\n' + messageStack + '\n' + messageCode;
-            await SysTestKit.print(totalMsg);
+            await SysTestKit.print(message);
+            await SysTestKit.print(messageStack);
+            await SysTestKit.print(messageCode);
           }
           if (currentRunningSpec) {
             console.info(`${TAG}${currentRunningSpec.description} specDone end print success`);
