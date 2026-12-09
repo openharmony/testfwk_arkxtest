@@ -213,6 +213,7 @@ namespace OHOS::uitest {
         uint32_t doubleClickIntervalMs_ = 200;
         uint32_t keyHoldMs_ = 100;
         uint32_t swipeVelocityPps_ = defaultSwipeVelocityPps_;
+        uint32_t swipeTailHoldMs_ = 0; // hold duration at swipe endpoint before UP, 0 means no hold
         uint32_t uiSteadyThresholdMs_ = 1000;
         uint32_t waitUiSteadyMaxMs_ = 3000;
         uint32_t waitWidgetMaxMs_ = 5000;
