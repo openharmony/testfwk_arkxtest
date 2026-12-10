@@ -425,9 +425,14 @@ class SuiteService {
         }
         if (suite.specs.length > 0) {
             const specService = coreContext.getDefaultService('spec');
+            const suiteSvc = coreContext.getDefaultService('suite');
             for (const specItem of suite.specs) {
                 specService.setCurrentRunningSpec(specItem);
-                specItem._suiteDesc = suite.description;
+                if (suiteSvc) {
+                    suiteSvc.setCurrentRunningSuite(suite);
+                    suiteSvc.setCurrentRunningSuiteDesc(suiteSvc.getRootSuite(), suite, '');
+                }
+                specItem._suiteDesc = suiteSvc ? suiteSvc.getCurrentRunningSuiteDesc() : suite.description;
                 if (error instanceof AssertException) {
                     specItem.fail = error;
                 } else {
@@ -849,11 +854,11 @@ SuiteService.Suite = class {
         // 1. Serial segment: execute all non-parallelizable specs in order (original logic)
         for (let specItem of serialSpecs) {
             specService.setCurrentRunningSpec(specItem);
-            specItem._suiteDesc = this.description;
             if (suiteService) {
                 suiteService.setCurrentRunningSuite(this);
                 suiteService.setCurrentRunningSuiteDesc(suiteService.getRootSuite(), this, '');
             }
+            specItem._suiteDesc = suiteService ? suiteService.getCurrentRunningSuiteDesc() : this.description;
             // break-on-error mode: if case has problem, return directly, don't execute subsequent it
             let isBreakOnError = this.isRun(coreContext);
             if (isBreakOnError) {
@@ -943,13 +948,13 @@ SuiteService.Suite = class {
                 console.info(`${TAG} runConcurrentSpecs: breakOnError, skip spec[${idx}] "${specItem.description}"`);
                 return;
             }
-            specItem._suiteDesc = this.description;
             specService.setCurrentRunningSpec(specItem);
             const suiteSvc = coreContext.getDefaultService('suite');
             if (suiteSvc) {
                 suiteSvc.setCurrentRunningSuite(this);
                 suiteSvc.setCurrentRunningSuiteDesc(suiteSvc.getRootSuite(), this, '');
             }
+            specItem._suiteDesc = suiteSvc ? suiteSvc.getCurrentRunningSuiteDesc() : this.description;
             await coreContext.fireEvents('spec', 'specStart', specItem);
             try {
                 // Re-bind currentRunningSpec before each phase that may invoke expect().

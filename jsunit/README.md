@@ -55,6 +55,7 @@ import { describe, it, expect } from '@ohos/hypium';
 | 5    | Mock能力 | 支持函数级Mock能力，对定义的函数进行Mock后修改函数的行为，使其返回指定的值或者执行某种动作。 |
 | 6    | 数据驱动 | 提供数据驱动能力，支持复用同一个测试脚本，使用不同输入数据驱动执行。                |
 | 7    | 专项能力 | 支持筛选测试套/测试用例；支持配置跳过指定测试套/测试用例；支持配置超时时间；提供随机执行、压力测试、遇错即停等测试模式。     |
+| 8    | 并发测试 | 支持三种执行模式（serial/async/worker），通过 `parallelizable` 标记可并发的测试套和用例，利用 Promise 并发池或 Worker 线程加速测试执行。 |
 
 ## 接口
 ### describe
@@ -2729,6 +2730,232 @@ Hypium.setData(data);  // 在hypiumTest前调用
 Hypium.hypiumTest(abilityDelegator, abilityDelegatorArguments, testsuite);
 ```
 
+## 并发测试执行
+
+Hypium 支持三种测试执行模式，通过命令行参数 `-s executeMode` 选择，适用于不同场景的测试加速需求。
+
+### 执行模式
+
+| 模式 | 说明 | 并发原语 | 适用场景 |
+|------|------|----------|----------|
+| `serial`（默认） | 所有测试套和用例按注册顺序串行执行 | 无 | 向后兼容，确定性执行 |
+| `async` | 测试套级和用例级通过主线程 Promise 并发池执行 | Promise.race 池 | 无需多线程，单线程并发加速 |
+| `worker` | 测试套级通过 Worker 线程并发执行，用例级可选子 Worker 线程 | ThreadWorker | 真线程并发，CPU 密集型测试加速 |
+
+### 命令行参数
+
+| 参数 | 说明 | 默认值 |
+|------|------|--------|
+| `-s executeMode <mode>` | 执行模式：`serial`、`async`、`worker` | `serial` |
+| `-s maxConcurrency <n>` | 最大并发数，控制同时执行的测试套/用例数量 | `8` |
+
+> **默认并发度说明**：不指定 `-s maxConcurrency` 时，最大并发数取默认值 **8**。该值在 `async` 模式下控制主线程 Promise 并发池大小，在 `worker` 模式下控制 Worker 线程数量。实际并发数可能小于该值：当可并发的测试套数量少于 `maxConcurrency` 时，实际并发数为测试套数量；每个测试套内的用例并发池大小为 `floor(maxConcurrency / 套件级并发数)`，至少为 1。
+
+**示例命令：**
+
+```bash
+# 串行模式（默认）
+hdc shell aa test -b com.example.myapplication -m entry_test \
+  -s unittest OpenHarmonyTestRunner -s timeout 15000
+
+# async 模式（主线程 Promise 并发池）
+hdc shell aa test -b com.example.myapplication -m entry_test \
+  -s unittest OpenHarmonyTestRunner -s timeout 15000 -s executeMode async
+
+# async 模式 + 自定义并发数
+hdc shell aa test -b com.example.myapplication -m entry_test \
+  -s unittest OpenHarmonyTestRunner -s timeout 15000 -s executeMode async -s maxConcurrency 4
+
+# worker 模式（多 Worker 线程）
+hdc shell aa test -b com.example.myapplication -m entry_test \
+  -s unittest OpenHarmonyTestRunner -s timeout 15000 -s executeMode worker
+
+# worker 模式 + 自定义线程数
+hdc shell aa test -b com.example.myapplication -m entry_test \
+  -s unittest OpenHarmonyTestRunner -s timeout 15000 -s executeMode worker -s maxConcurrency 4
+```
+
+### parallelizable 选项
+
+默认情况下，所有测试套和用例都是**非并发**的（`parallelizable` 默认为 `false`）。只有显式标记 `parallelizable: true` 的测试套和用例才会参与并发执行。这确保不传 options 时行为与历史版本完全一致。
+
+#### describe 支持 parallelizable
+
+`describe(name, options, func)` — 第二个参数为 options 对象：
+
+```typescript
+import { describe, it, expect } from '@ohos/hypium';
+
+export default function abilityTest() {
+  // 标记为可并发 —— 该测试套可与其他 parallelizable 测试套同时执行
+  describe('ConcurrentSuiteA', { parallelizable: true }, () => {
+    it('test_a1', 0, async () => {
+      // 测试逻辑
+      expect(1).assertEqual(1);
+    });
+  });
+
+  // 标记为不可并发 —— 该测试套在并发段之后串行执行
+  describe('SerialSuiteB', { parallelizable: false }, () => {
+    it('test_b1', 0, () => {
+      expect(true).assertTrue();
+    });
+  });
+
+  // 不传 options —— 等同于 parallelizable: false（向后兼容）
+  describe('LegacySuiteC', () => {
+    it('test_c1', 0, () => {
+      expect(0).assertEqual(0);
+    });
+  });
+}
+```
+
+**向上传播规则**：如果某个测试套标记为 `parallelizable: false`，或其任意子测试套标记为 `parallelizable: false`，则该测试套（及其所有祖先）都会被排除出并发段，在并发段结束后串行执行。这保证了有状态依赖的测试套不会被并发执行。
+
+#### it 支持 parallelizable
+
+`it(name, attribute, func, options)` — 第四个参数为 options 对象：
+
+```typescript
+import { describe, it, expect } from '@ohos/hypium';
+
+export default function abilityTest() {
+  describe('ItLevelConcurrency', { parallelizable: true }, () => {
+    // 标记为可并发 —— 该用例可与同套件内其他 parallelizable 用例并发执行
+    it('concurrent_test_1', 0, async () => {
+      await sleep(3000);
+      expect(1).assertEqual(1);
+    }, { parallelizable: true });
+
+    it('concurrent_test_2', 0, async () => {
+      await sleep(3000);
+      expect(2).assertEqual(2);
+    }, { parallelizable: true });
+
+    // 不传 options —— 在并发模式下属串行段，按顺序执行
+    it('serial_test_3', 0, () => {
+      expect(true).assertTrue();
+    });
+  });
+}
+
+function sleep(ms: number) {
+  return new Promise<void>(resolve => setTimeout(resolve, ms));
+}
+```
+
+**用例分组规则**：在 `async` 和 `worker` 模式下，同一测试套内的用例分为两组：
+- **串行段**：非 `parallelizable` 的用例，按注册顺序依次执行
+- **并发段**：`parallelizable: true` 的用例，通过并发池同时执行
+
+串行段先执行完毕，再执行并发段。`serial` 模式下所有用例都在串行段执行，`parallelizable` 标记被忽略。
+
+### 完整示例
+
+以下示例展示混合并发与串行的典型用法：
+
+```typescript
+import { describe, beforeAll, afterAll, beforeEach, afterEach, it, expect } from '@ohos/hypium';
+
+function sleep(ms: number) {
+  return new Promise<void>(resolve => setTimeout(resolve, ms));
+}
+
+export default function abilityTest() {
+  // ✅ 可并发：标记 parallelizable: true
+  describe('ActsAbilityTest1', { parallelizable: true }, () => {
+    beforeAll(() => {
+      console.info('ActsAbilityTest1 beforeAll');
+    });
+    afterAll(() => {
+      console.info('ActsAbilityTest1 afterAll');
+    });
+
+    // 用例级并发：parallelizable: true
+    it('test_1001', 0, async () => {
+      await sleep(3000);
+      expect(1).assertEqual(1);
+    }, { parallelizable: true });
+
+    it('test_1002', 0, async () => {
+      await sleep(3000);
+      expect(2).assertEqual(2);
+    }, { parallelizable: true });
+  });
+
+  // ✅ 可并发：标记 parallelizable: true
+  describe('ActsAbilityTest2', { parallelizable: true }, () => {
+    it('test_2001', 0, async () => {
+      await sleep(3000);
+      expect(true).assertTrue();
+    });
+
+    it('test_2002', 0, async () => {
+      await sleep(3000);
+      expect(false).assertFalse();
+    });
+  });
+
+  // ❌ 不可并发：标记 parallelizable: false
+  // 在 async/worker 模式下，并发段结束后串行执行
+  describe('ActsAbilityTest3', { parallelizable: false }, () => {
+    it('test_3001', 0, () => {
+      expect(0).assertEqual(0);
+    });
+
+    it('test_3002', 0, () => {
+      expect('hello').assertContain('ell');
+    });
+  });
+}
+```
+
+**执行命令：**
+
+```bash
+# async 模式：ActsAbilityTest1 和 ActsAbilityTest2 并发执行，
+# 完成后 ActsAbilityTest3 串行执行
+hdc shell aa test -b com.example.myapplication -m entry_test \
+  -s unittest OpenHarmonyTestRunner -s timeout 15000 -s executeMode async
+```
+
+**执行时序（async 模式）：**
+
+```
+时间轴 ──────────────────────────────────────────────►
+
+并发段：
+  ActsAbilityTest1: beforeAll → test_1001 ────┐
+                              → test_1002 ────┤── afterAll
+  ActsAbilityTest2:            → test_2001 ────┤
+                              → test_2002 ────┘
+
+串行段（并发段完成后）：
+  ActsAbilityTest3: test_3001 → test_3002
+```
+
+### 并发数控制
+
+`-s maxConcurrency` 控制最大并发数，对两个层级生效：
+
+| 层级 | 计算方式 | 说明 |
+|------|----------|------|
+| 测试套级并发 | 最多 `maxConcurrency` 个 parallelizable 测试套同时执行 | `asyncParallelRun` 中的 Promise.race 池 |
+| 用例级并发 | `floor(maxConcurrency / 套件级并发数)` | 每个测试套内的 parallelizable 用例并发池大小 |
+
+例如，3 个 parallelizable 测试套，`maxConcurrency=6`：
+- 套件级并发数 = 3（3 个套件同时执行）
+- 每个套件内用例并发池大小 = `floor(6 / 3) = 2`（每个套件内最多 2 个用例并发）
+
+### 注意事项
+
+1. **`parallelizable` 默认为 `false`**：不传 options 时所有测试套和用例均为串行，行为与历史版本一致。
+2. **`serial` 模式忽略 `parallelizable`**：无论是否标记 `parallelizable`，所有用例都按注册顺序串行执行。
+3. **状态隔离**：并发执行的用例之间不应共享可变状态。如需共享状态，请将相关用例放在同一个非 `parallelizable` 测试套中。
+4. **钩子函数**：`beforeEach`/`afterEach`/`beforeEachIt`/`afterEachIt` 在每个用例执行前后执行；`beforeAll`/`afterAll` 在测试套执行前后执行。并发模式下钩子的执行时机与用例的并发调度一致。
+5. **报告格式不变**：并发模式的测试报告格式与串行模式一致（`OHOS_REPORT_STATUS`、`OHOS_REPORT_RESULT` 等），仅执行顺序可能不同。
+6. **`worker` 模式需要 Worker 脚本**：工程中需包含 `entry/src/ohosTest/ets/worker/__parallelWorker.ets` 脚本文件（DevEco Studio 项目模板自动生成）。
 ## Hypium开放能力隐私声明
 
 -  我们如何收集和使用您的个人信息
