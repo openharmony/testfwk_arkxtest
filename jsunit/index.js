@@ -50,18 +50,18 @@ class Hypium {
             ? abilityDelegatorArguments.parameters['-s executeMode']
             : 'serial';
         console.info(`${TAG} hypiumTest: detected mode=${executeMode}`);
-        console.info(`${TAG} zzzzzz hypiumTest ENTER, mode=${executeMode}`);
+        console.info(`${TAG}  hypiumTest ENTER, mode=${executeMode}`);
         if (executeMode === 'async') {
-            console.info(`${TAG} zzzzzz hypiumTest → hypiumAsyncTest`);
+            console.info(`${TAG}  hypiumTest → hypiumAsyncTest`);
             return Hypium.hypiumAsyncTest(abilityDelegator, abilityDelegatorArguments, testsuite);
         }
         if (executeMode === 'worker') {
             const scriptURL = "entry_test/ets/worker/__parallelWorker.ets";
-            console.info(`${TAG} zzzzzz hypiumTest → hypiumParallelTest, scriptURL=${scriptURL}`);
+            console.info(`${TAG}  hypiumTest → hypiumParallelTest, scriptURL=${scriptURL}`);
             return Hypium.hypiumParallelTest(abilityDelegator, abilityDelegatorArguments, testsuite, scriptURL);
         }
         // serial 模式
-        console.info(`${TAG} zzzzzz hypiumTest → hypiumSerialTest`);
+        console.info(`${TAG}  hypiumTest → hypiumSerialTest`);
         return Hypium.hypiumSerialTest(abilityDelegator, abilityDelegatorArguments, testsuite);
     }
 
@@ -72,7 +72,7 @@ class Hypium {
      */
     static hypiumSerialTest(abilityDelegator, abilityDelegatorArguments, testsuite) {
         console.info(`${TAG}, hypiumSerialTest call`);
-        console.info(`${TAG} zzzzzz hypiumSerialTest ENTER`);
+        console.info(`${TAG}  hypiumSerialTest ENTER`);
         const core = Core.getInstance();
         const expectExtend = new ExpectExtend({
             'id': 'extend'
@@ -107,7 +107,7 @@ class Hypium {
      */
     static async hypiumAsyncTest(abilityDelegator, abilityDelegatorArguments, testsuite, maxConcurrency = 8) {
         console.info(`${TAG}, hypiumAsyncTest call, maxConcurrency=${maxConcurrency}`);
-        console.info(`${TAG} zzzzzz hypiumAsyncTest ENTER, maxConcurrency=${maxConcurrency}`);
+        console.info(`${TAG}  hypiumAsyncTest ENTER, maxConcurrency=${maxConcurrency}`);
 
         const core = Core.getInstance();
         core.addService('expect', new ExpectExtend({ 'id': 'extend' }));
@@ -142,18 +142,18 @@ class Hypium {
         // 触发 taskStart 事件
         const asyncStartTime = await SysTestKit.getRealTime();
         await core.fireEvents('task', 'taskStart');
-        console.info(`${TAG} zzzzzz hypiumAsyncTest taskStart fired`);
+        console.info(`${TAG}  hypiumAsyncTest taskStart fired`);
 
         // async 并发池执行（内部含串行段衔接）
-        console.info(`${TAG} zzzzzz hypiumAsyncTest → asyncParallelRun START`);
+        console.info(`${TAG}  hypiumAsyncTest → asyncParallelRun START`);
         await rootSuite.asyncParallelRun(core);
-        console.info(`${TAG} zzzzzz hypiumAsyncTest → asyncParallelRun DONE`);
+        console.info(`${TAG}  hypiumAsyncTest → asyncParallelRun DONE`);
         const asyncEndTime = await SysTestKit.getRealTime();
 
         // 聚合 summary
         const summary = suiteService.getSummary();
         console.info(`${TAG} async summary: ${JSON.stringify(summary)}`);
-        console.info(`${TAG} zzzzzz hypiumAsyncTest summary=${JSON.stringify(summary)}`);
+        console.info(`${TAG}  hypiumAsyncTest summary=${JSON.stringify(summary)}`);
 
 
         // 输出最终结果
@@ -170,7 +170,7 @@ class Hypium {
         abilityDelegator.printSync(message);
 
         console.info(`${TAG}, [end] async test`);
-        console.info(`${TAG} zzzzzz hypiumAsyncTest EXIT → finishTest`);
+        console.info(`${TAG}  hypiumAsyncTest EXIT → finishTest`);
         abilityDelegator.finishTest('your test finished!!!', 0, () => { });
     }
 
@@ -189,7 +189,7 @@ class Hypium {
      */
     static async hypiumParallelTest(abilityDelegator, abilityDelegatorArguments, testsuite, workerScriptUrl, workerNum = 8) {
         console.info(`${TAG}, hypiumParallelTest call, workerNum=${workerNum}, script=${workerScriptUrl}`);
-        console.info(`${TAG} zzzzzz hypiumParallelTest ENTER, workerNum=${workerNum}, script=${workerScriptUrl}`);
+        console.info(`${TAG}  hypiumParallelTest ENTER, workerNum=${workerNum}, script=${workerScriptUrl}`);
 
         // 阶段 1: 准备 Core 并调用 testsuite() 发现所有 suite
         const core = Core.getInstance();
@@ -234,7 +234,7 @@ class Hypium {
         // 只把 parallelizable 的 suite 分发到 worker，non-parallelizable suite 留主线程串行执行
         const parallelSuiteDescs = allSuiteDescs.filter(desc => nonParallelizableDescs.indexOf(desc) === -1);
         console.info(`${TAG}, discovered ${allSuiteDescs.length} top-level suites: ${JSON.stringify(allSuiteDescs)}, nonParallelizable=${JSON.stringify(nonParallelizableDescs)}, parallel=${JSON.stringify(parallelSuiteDescs)}`);
-        console.info(`${TAG} zzzzzz hypiumParallelTest discovered ${allSuiteDescs.length} top-level suites, nonParallelizableDescs=${JSON.stringify(nonParallelizableDescs)}, parallelSuiteDescs=${JSON.stringify(parallelSuiteDescs)}`);
+        console.info(`${TAG}  hypiumParallelTest discovered ${allSuiteDescs.length} top-level suites, nonParallelizableDescs=${JSON.stringify(nonParallelizableDescs)}, parallelSuiteDescs=${JSON.stringify(parallelSuiteDescs)}`);
 
         if (allSuiteDescs.length === 0) {
             console.info(`${TAG}, no suites found, finishing`);
@@ -245,7 +245,7 @@ class Hypium {
             // 所有 suite 都不可并发，直接主线程串行执行（不能回调 hypiumTest，否则 mode=worker 会死循环）
             // 注意：suite 级并发关闭，但 it 级并发仍然生效（parallelizable it 走子 Worker）。
             console.info(`${TAG}, all suites are non-parallelizable, running serially on main thread`);
-            console.info(`${TAG} zzzzzz hypiumParallelTest ALL NON-PARALLELIZABLE → serial execution`);
+            console.info(`${TAG}  hypiumParallelTest ALL NON-PARALLELIZABLE → serial execution`);
             await core.fireEvents('task', 'taskStart');
             await suiteService.runSerialPhase(suiteService.rootSuite, core);
             await core.fireEvents('task', 'taskDone');
@@ -256,7 +256,7 @@ class Hypium {
             // 退化：只有1个 parallel suite 或 1 个 worker，不再走主线程串行，
             // 而是启动 1 个 Worker 执行该 suite（保持 worker 模式语义一致）。
             console.info(`${TAG}, single parallel suite or workerNum<=1, launching 1 worker`);
-            console.info(`${TAG} zzzzzz hypiumParallelTest SINGLE → 1 worker (parallelSuites=${parallelSuiteDescs.length}, workerNum=${workerNum})`);
+            console.info(`${TAG}  hypiumParallelTest SINGLE → 1 worker (parallelSuites=${parallelSuiteDescs.length}, workerNum=${workerNum})`);
             // 实际 Worker 数 = 1，suite 级并发度为 1，it 级并发可用满 maxConcurrency
             configService.workerNum = 1;
             await core.fireEvents('task', 'taskStart');
@@ -307,7 +307,7 @@ class Hypium {
         for (let i = 0; i < suiteBatches.length; i++) {
             console.info(`${TAG}, worker_${i} assigned suites: ${JSON.stringify(suiteBatches[i])}`);
         }
-        console.info(`${TAG} zzzzzz hypiumParallelTest suiteBatches=${JSON.stringify(suiteBatches)}, nonParallelizableDescs=${JSON.stringify(nonParallelizableDescs)}`);
+        console.info(`${TAG}  hypiumParallelTest suiteBatches=${JSON.stringify(suiteBatches)}, nonParallelizableDescs=${JSON.stringify(nonParallelizableDescs)}`);
 
         // 阶段 3: 启动所有 Worker 并发执行
         // beforeAll 在主线程执行一次（Worker 跳过），用于设置系统级/文件级等可被 Worker 读取的外部状态
@@ -328,13 +328,13 @@ class Hypium {
                 workerPromises.push(Hypium.createParallelWorkerPromise(i, assignedSuites, abilityDelegator, abilityDelegatorArguments, workerScriptUrl));
             }
         }
-        console.info(`${TAG} zzzzzz hypiumParallelTest all ${workerNum} worker promises created`);
+        console.info(`${TAG}  hypiumParallelTest all ${workerNum} worker promises created`);
 
         // 阶段 4: 等待所有 Worker 完成
         try {
             const results = await Promise.allSettled(workerPromises);
             console.info(`${TAG}, all workers completed`);
-            console.info(`${TAG} zzzzzz hypiumParallelTest ALL WORKERS COMPLETED, results=${results.length}`);
+            console.info(`${TAG}  hypiumParallelTest ALL WORKERS COMPLETED, results=${results.length}`);
             let allResults = [];
             for (const result of results) {
                 if (result.status === 'fulfilled') {
@@ -343,7 +343,7 @@ class Hypium {
                     console.error(`${TAG}, worker error: ${JSON.stringify(result.reason)}`);
                 }
             }
-            console.info(`${TAG} zzzzzz hypiumParallelTest fulfilled count=${allResults.length}`);
+            console.info(`${TAG}  hypiumParallelTest fulfilled count=${allResults.length}`);
 
             // afterAll 在主线程执行一次（Worker 跳过）
             await Hypium.runAfterAllOnMainThread(suiteService, parallelSuiteDescs);
@@ -353,17 +353,17 @@ class Hypium {
             Hypium.applyWorkerResultsToSuite(suiteService, allResults);
 
             // 阶段 5: 主线程按 suite 顺序回放所有 Worker 的缓冲报告
-            console.info(`${TAG} zzzzzz hypiumParallelTest → replayBufferedReports START`);
+            console.info(`${TAG}  hypiumParallelTest → replayBufferedReports START`);
             await Hypium.replayBufferedReports(abilityDelegator, allResults);
-            console.info(`${TAG} zzzzzz hypiumParallelTest → replayBufferedReports DONE`);
+            console.info(`${TAG}  hypiumParallelTest → replayBufferedReports DONE`);
 
             // 阶段 5.5: 主线程串行执行 non-parallelizable describe（worker 不执行 non-parallelizable suite）
             if (nonParallelizableDescs.length > 0) {
-                console.info(`${TAG} zzzzzz hypiumParallelTest → runSerialPhase START, nonParallelizableDescs=${JSON.stringify(nonParallelizableDescs)}`);
+                console.info(`${TAG}  hypiumParallelTest → runSerialPhase START, nonParallelizableDescs=${JSON.stringify(nonParallelizableDescs)}`);
                 // 关闭并行缓冲模式，让 non-parallelizable suite 的报告直接输出到 delegator
                 ohReport.setParallelMode(false);
                 await suiteService.runSerialPhase(suiteService.rootSuite, core);
-                console.info(`${TAG} zzzzzz hypiumParallelTest → runSerialPhase DONE`);
+                console.info(`${TAG}  hypiumParallelTest → runSerialPhase DONE`);
             }
 
             // 阶段 6: 汇总并输出最终结果（worker 结果 + non-parallelizable 段结果）
@@ -379,7 +379,7 @@ class Hypium {
                 const nonParallelizableSummary = suiteService.getSummary();
                 configService.assignedSuites = origAssigned;
                 configService.executeMode = origExecuteMode;
-                console.info(`${TAG} zzzzzz hypiumParallelTest nonParallelizableSummary=${JSON.stringify(nonParallelizableSummary)}`);
+                console.info(`${TAG}  hypiumParallelTest nonParallelizableSummary=${JSON.stringify(nonParallelizableSummary)}`);
                 finalSummary.total += nonParallelizableSummary.total;
                 finalSummary.failure += nonParallelizableSummary.failure;
                 finalSummary.error += nonParallelizableSummary.error;
@@ -387,7 +387,7 @@ class Hypium {
                 finalSummary.ignore += nonParallelizableSummary.ignore;
                 finalSummary.duration += nonParallelizableSummary.duration;
             }
-            console.info(`${TAG} zzzzzz hypiumParallelTest finalSummary=${JSON.stringify(finalSummary)}`);
+            console.info(`${TAG}  hypiumParallelTest finalSummary=${JSON.stringify(finalSummary)}`);
             let endTime = await SysTestKit.getRealTime();
             const taskConsuming = endTime - startTime;
             const hasFailure = finalSummary.failure > 0 || finalSummary.error > 0;
@@ -402,7 +402,7 @@ class Hypium {
             console.info(`${message}`);
             abilityDelegator.printSync(message);
             console.info(`${TAG}, [end] parallel test`);
-            console.info(`${TAG} zzzzzz hypiumParallelTest EXIT → finishTest`);
+            console.info(`${TAG}  hypiumParallelTest EXIT → finishTest`);
             abilityDelegator.finishTest('your test finished!!!', 0, () => { });
         } catch (e) {
             console.error(`${TAG}, parallel test error: ${JSON.stringify(e)}`);
@@ -434,26 +434,26 @@ class Hypium {
         return new Promise((resolve, reject) => {
             const workerName = `parallel_worker_${workerIdx}`;
             console.info(`${TAG}, createParallelWorkerPromise ${workerName}, assigned=${JSON.stringify(assignedSuites)}`);
-            console.info(`${TAG} zzzzzz createParallelWorkerPromise ${workerName}, assigned=${JSON.stringify(assignedSuites)}`);
-            console.info(`${TAG}, zzzzzzzzzzzzz  createParallelWorkerPromise bigin !!!!!!!   ` + workerScriptUrl)
+            console.info(`${TAG}  createParallelWorkerPromise ${workerName}, assigned=${JSON.stringify(assignedSuites)}`);
+            console.info(`${TAG}, z  createParallelWorkerPromise bigin !!!!!!!   ` + workerScriptUrl)
             const workerInstance = new worker.ThreadWorker(workerScriptUrl, { name: workerName });
             console.info(`${TAG}, createParallelWorkerPromise over!!!!!!!`)
 
             workerInstance.onmessage = function (e) {
                 console.info(`${TAG}, receive data from ${workerName}: ${JSON.stringify(e.data)}`);
-                console.info(`${TAG} zzzzzz createParallelWorkerPromise ${workerName} ONMESSAGE, summary=${JSON.stringify(e.data?.summary)}`);
+                console.info(`${TAG}  createParallelWorkerPromise ${workerName} ONMESSAGE, summary=${JSON.stringify(e.data?.summary)}`);
                 resolve(e.data);
                 workerInstance.terminate();
             };
             workerInstance.onerror = function (e) {
                 console.error(`${TAG}, worker error ${workerName}: ${JSON.stringify(e)}`);
-                console.error(`${TAG} zzzzzz createParallelWorkerPromise ${workerName} ONERROR: ${JSON.stringify(e)}`);
+                console.error(`${TAG}  createParallelWorkerPromise ${workerName} ONERROR: ${JSON.stringify(e)}`);
                 reject(e);
                 workerInstance.terminate();
             };
             workerInstance.onmessageerror = function (e) {
                 console.error(`${TAG}, worker message error ${workerName}: ${JSON.stringify(e)}`);
-                console.error(`${TAG} zzzzzz createParallelWorkerPromise ${workerName} ONMESSAGEERROR: ${JSON.stringify(e)}`);
+                console.error(`${TAG}  createParallelWorkerPromise ${workerName} ONMESSAGEERROR: ${JSON.stringify(e)}`);
                 reject(e);
                 workerInstance.terminate();
             };
@@ -466,7 +466,7 @@ class Hypium {
                 parameters: (abilityDelegatorArguments && abilityDelegatorArguments.parameters) ? abilityDelegatorArguments.parameters : {},
                 itWorkerScriptUrl: Hypium.__itWorkerScriptUrl || null
             });
-            console.info(`${TAG} zzzzzz createParallelWorkerPromise ${workerName} postMessage SENT`);
+            console.info(`${TAG}  createParallelWorkerPromise ${workerName} postMessage SENT`);
         });
     }
 
@@ -494,7 +494,7 @@ class Hypium {
      */
     static hypiumParallelWorkerTest(abilityDelegator, abilityDelegatorArguments, testsuite, workerPort, assignedSuites, itWorkerScriptUrl) {
         console.info(`${TAG}, hypiumParallelWorkerTest call, worker=${workerPort.name}, assigned=${JSON.stringify(assignedSuites)}`);
-        console.info(`${TAG} zzzzzz hypiumParallelWorkerTest ENTER, worker=${workerPort.name}, assigned=${JSON.stringify(assignedSuites)}`);
+        console.info(`${TAG}  hypiumParallelWorkerTest ENTER, worker=${workerPort.name}, assigned=${JSON.stringify(assignedSuites)}`);
         SysTestKit.workerPort = workerPort;
 
         const core = Core.getInstance();
@@ -536,15 +536,15 @@ class Hypium {
         Hypium.__itWorkerScriptUrl = configService.itWorkerScriptUrl;
         // OhReport 开启并行缓冲模式
         ohReport.setParallelMode(true);
-        console.info(`${TAG} zzzzzz hypiumParallelWorkerTest config set, executeMode=${configService.executeMode}, assignedSuites=${JSON.stringify(assignedSuites)}`);
+        console.info(`${TAG}  hypiumParallelWorkerTest config set, executeMode=${configService.executeMode}, assignedSuites=${JSON.stringify(assignedSuites)}`);
 
         // 注册所有 suite（Worker 中再次调用 testsuite）
         testsuite();
-        console.info(`${TAG} zzzzzz hypiumParallelWorkerTest testsuite() done`);
+        console.info(`${TAG}  hypiumParallelWorkerTest testsuite() done`);
 
         // 执行（仅 assignedSuites 中的 suite 会被执行）
         core.execute(abilityDelegator);
-        console.info(`${TAG} zzzzzz hypiumParallelWorkerTest core.execute() returned`);
+        console.info(`${TAG}  hypiumParallelWorkerTest core.execute() returned`);
     }
 
     /**
@@ -556,19 +556,19 @@ class Hypium {
         return new Promise((resolve, reject) => {
             const workerName = `parallel_it_worker_${workerIdx}`;
             console.info(`${TAG}, createParallelItWorkerPromise ${workerName}, suite=${suiteDesc}, spec=${specDesc}`);
-            console.info(`${TAG} zzzzzz createParallelItWorkerPromise ${workerName}, suite=${suiteDesc}, spec=${specDesc}, script=${itWorkerScriptUrl}`);
+            console.info(`${TAG}  createParallelItWorkerPromise ${workerName}, suite=${suiteDesc}, spec=${specDesc}, script=${itWorkerScriptUrl}`);
 
             const workerInstance = new worker.ThreadWorker(itWorkerScriptUrl, { name: workerName });
 
             workerInstance.onmessage = function (e) {
                 console.info(`${TAG}, receive data from ${workerName}: ${JSON.stringify(e.data)}`);
-                console.info(`${TAG} zzzzzz createParallelItWorkerPromise ${workerName} ONMESSAGE, summary=${JSON.stringify(e.data?.summary)}`);
+                console.info(`${TAG}  createParallelItWorkerPromise ${workerName} ONMESSAGE, summary=${JSON.stringify(e.data?.summary)}`);
                 resolve(e.data);
                 workerInstance.terminate();
             };
             workerInstance.onerror = function (e) {
                 console.error(`${TAG}, it-worker error ${workerName}: ${JSON.stringify(e)}`);
-                console.error(`${TAG} zzzzzz createParallelItWorkerPromise ${workerName} ONERROR: ${JSON.stringify(e)}`);
+                console.error(`${TAG}  createParallelItWorkerPromise ${workerName} ONERROR: ${JSON.stringify(e)}`);
                 reject(e);
                 workerInstance.terminate();
             };
@@ -585,7 +585,7 @@ class Hypium {
                 abilityDelegatorArguments: abilityDelegatorArguments,
                 itWorkerScriptUrl: itWorkerScriptUrl
             });
-            console.info(`${TAG} zzzzzz createParallelItWorkerPromise ${workerName} postMessage SENT`);
+            console.info(`${TAG}  createParallelItWorkerPromise ${workerName} postMessage SENT`);
         });
     }
 
@@ -597,7 +597,7 @@ class Hypium {
      */
     static hypiumParallelItWorkerTest(abilityDelegator, abilityDelegatorArguments, testsuite, workerPort, assignedSuites, assignedSpecs, itWorkerScriptUrl) {
         console.info(`${TAG}, hypiumParallelItWorkerTest call, worker=${workerPort.name}, suites=${JSON.stringify(assignedSuites)}, specs=${JSON.stringify(assignedSpecs)}`);
-        console.info(`${TAG} zzzzzz hypiumParallelItWorkerTest ENTER, worker=${workerPort.name}, suites=${JSON.stringify(assignedSuites)}, specs=${JSON.stringify(assignedSpecs)}`);
+        console.info(`${TAG}  hypiumParallelItWorkerTest ENTER, worker=${workerPort.name}, suites=${JSON.stringify(assignedSuites)}, specs=${JSON.stringify(assignedSpecs)}`);
         SysTestKit.workerPort = workerPort;
 
         const core = Core.getInstance();
@@ -646,15 +646,15 @@ class Hypium {
         Hypium.__itWorkerScriptUrl = configService.itWorkerScriptUrl;
         // OhReport 开启并行缓冲模式
         ohReport.setParallelMode(true);
-        console.info(`${TAG} zzzzzz hypiumParallelItWorkerTest config set, executeMode=${configService.executeMode}, assignedSuites=${JSON.stringify(assignedSuites)}, assignedSpecs=${JSON.stringify(assignedSpecs)}`);
+        console.info(`${TAG}  hypiumParallelItWorkerTest config set, executeMode=${configService.executeMode}, assignedSuites=${JSON.stringify(assignedSuites)}, assignedSpecs=${JSON.stringify(assignedSpecs)}`);
 
         // 注册所有 suite（Worker 中再次调用 testsuite），assignedSpecs 过滤只保留目标 it
         testsuite();
-        console.info(`${TAG} zzzzzz hypiumParallelItWorkerTest testsuite() done`);
+        console.info(`${TAG}  hypiumParallelItWorkerTest testsuite() done`);
 
         // 执行（仅 assignedSuites + assignedSpecs 指定的 spec 会被执行）
         core.execute(abilityDelegator);
-        console.info(`${TAG} zzzzzz hypiumParallelItWorkerTest core.execute() returned`);
+        console.info(`${TAG}  hypiumParallelItWorkerTest core.execute() returned`);
     }
 
 
@@ -663,25 +663,25 @@ class Hypium {
      * 各 Worker 的 suite 不重叠（round-robin 分发），按各 Worker 的缓冲顺序输出即可
      */
     static async replayBufferedReports(abilityDelegator, allResults) {
-        console.info(`${TAG} zzzzzz replayBufferedReports ENTER, allResults=${allResults.length}`);
+        console.info(`${TAG}  replayBufferedReports ENTER, allResults=${allResults.length}`);
         for (const result of allResults) {
             const reportBuffer = result.reportBuffer || [];
-            console.info(`${TAG} zzzzzz replayBufferedReports worker=${result.currentThreadName}, bufferEntries=${reportBuffer.length}`);
+            console.info(`${TAG}  replayBufferedReports worker=${result.currentThreadName}, bufferEntries=${reportBuffer.length}`);
             for (const entry of reportBuffer) {
                 // taskDone 条目包含 OHOS_REPORT_RESULT/OHOS_REPORT_CODE/OHOS_REPORT_STATUS 汇总信息，
                 // 主线程（hypiumParallelTest）会基于 allResults 自行计算并打印最终汇总，
                 // 此处回放 taskDone 会导致 OHOS_REPORT_RESULT 打印两遍，因此跳过。
                 if (entry.type === 'taskDone') {
-                    console.info(`${TAG} zzzzzz replayBufferedReports SKIP taskDone entry (main thread will print final summary)`);
+                    console.info(`${TAG}  replayBufferedReports SKIP taskDone entry (main thread will print final summary)`);
                     continue;
                 }
-                console.info(`${TAG} zzzzzz replayBufferedReports REPLAY entry type=${entry.type}, suiteDesc=${entry.suiteDesc || ''}, msgs=${entry.messages?.length || 0}`);
+                console.info(`${TAG}  replayBufferedReports REPLAY entry type=${entry.type}, suiteDesc=${entry.suiteDesc || ''}, msgs=${entry.messages?.length || 0}`);
                 for (const msg of entry.messages) {
                     abilityDelegator.printSync(msg);
                 }
             }
         }
-        console.info(`${TAG} zzzzzz replayBufferedReports EXIT`);
+        console.info(`${TAG}  replayBufferedReports EXIT`);
     }
 
     /**
@@ -701,12 +701,12 @@ class Hypium {
                 const specDesc = desc.substring(hashIdx + 1);
                 const suiteItem = Hypium.findSuiteByDesc(rootSuite, suiteDesc);
                 if (!suiteItem) {
-                    console.info(`${TAG} zzzzzz applyWorkerResultsToSuite: suite "${suiteDesc}" not found in rootSuite`);
+                    console.info(`${TAG}  applyWorkerResultsToSuite: suite "${suiteDesc}" not found in rootSuite`);
                     continue;
                 }
                 const specItem = suiteItem.specs.find(s => s.description === specDesc);
                 if (!specItem) {
-                    console.info(`${TAG} zzzzzz applyWorkerResultsToSuite: spec "${specDesc}" not found in suite "${suiteDesc}"`);
+                    console.info(`${TAG}  applyWorkerResultsToSuite: spec "${specDesc}" not found in suite "${suiteDesc}"`);
                     continue;
                 }
                 const r = itInfo.result;
@@ -725,7 +725,7 @@ class Hypium {
                     specItem.isSkip = false;
                 }
                 specItem.setResult();
-                console.info(`${TAG} zzzzzz applyWorkerResultsToSuite: synced "${desc}" result=${r}`);
+                console.info(`${TAG}  applyWorkerResultsToSuite: synced "${desc}" result=${r}`);
             }
         }
     }
@@ -750,7 +750,7 @@ class Hypium {
         for (const r of allResults) {
             workerDurationSum += (r.summary && r.summary.duration) ? r.summary.duration : 0;
         }
-        console.info(`${TAG} zzzzzz applyDurationToSuites: workerDurationSum=${workerDurationSum}, elapsedDuration=${elapsedDuration}`);
+        console.info(`${TAG}  applyDurationToSuites: workerDurationSum=${workerDurationSum}, elapsedDuration=${elapsedDuration}`);
         if (workerDurationSum > 0) {
             // 各 Worker summary.duration 已经是该 Worker 执行 assignedSuites 的总耗时，
             // 直接加到该 Worker 分配到的 childSuite 上（每个 childSuite 只会被一个 Worker 执行）
@@ -761,7 +761,7 @@ class Hypium {
                     const suiteItem = Hypium.findSuiteByDesc(rootSuite, suiteDesc);
                     if (suiteItem) {
                         suiteItem.duration = (suiteItem.duration || 0) + dur;
-                        console.info(`${TAG} zzzzzz applyDurationToSuites: suite "${suiteDesc}" duration += ${dur} → ${suiteItem.duration}`);
+                        console.info(`${TAG}  applyDurationToSuites: suite "${suiteDesc}" duration += ${dur} → ${suiteItem.duration}`);
                     }
                 }
             }
@@ -779,7 +779,7 @@ class Hypium {
                     const suiteItem = Hypium.findSuiteByDesc(rootSuite, suiteDesc);
                     if (suiteItem) {
                         suiteItem.duration = (suiteItem.duration || 0) + share;
-                        console.info(`${TAG} zzzzzz applyDurationToSuites: suite "${suiteDesc}" duration += ${share} (elapsed share) → ${suiteItem.duration}`);
+                        console.info(`${TAG}  applyDurationToSuites: suite "${suiteDesc}" duration += ${share} (elapsed share) → ${suiteItem.duration}`);
                     }
                 }
             }
@@ -803,15 +803,15 @@ class Hypium {
      * 适用于设置系统级/文件级等可被各 Worker 读取的外部状态。
      */
     static async runBeforeAllOnMainThread(suiteService, parallelSuiteDescs) {
-        console.info(`${TAG} zzzzzz runBeforeAllOnMainThread ENTER, suites=${JSON.stringify(parallelSuiteDescs)}`);
+        console.info(`${TAG}  runBeforeAllOnMainThread ENTER, suites=${JSON.stringify(parallelSuiteDescs)}`);
         for (const suiteDesc of parallelSuiteDescs) {
             const suiteItem = Hypium.findSuiteByDesc(suiteService.rootSuite, suiteDesc);
             if (!suiteItem) {
-                console.info(`${TAG} zzzzzz runBeforeAllOnMainThread: suite "${suiteDesc}" not found, skip`);
+                console.info(`${TAG}  runBeforeAllOnMainThread: suite "${suiteDesc}" not found, skip`);
                 continue;
             }
             if (suiteItem.beforeAll && suiteItem.beforeAll.length > 0) {
-                console.info(`${TAG} zzzzzz runBeforeAllOnMainThread: suite "${suiteDesc}" run ${suiteItem.beforeAll.length} beforeAll hooks`);
+                console.info(`${TAG}  runBeforeAllOnMainThread: suite "${suiteDesc}" run ${suiteItem.beforeAll.length} beforeAll hooks`);
                 try {
                     await suiteItem.runAsyncHookFunc('beforeAll');
                 } catch (error) {
@@ -820,7 +820,7 @@ class Hypium {
                 }
             }
         }
-        console.info(`${TAG} zzzzzz runBeforeAllOnMainThread EXIT`);
+        console.info(`${TAG}  runBeforeAllOnMainThread EXIT`);
     }
 
     /**
@@ -828,15 +828,15 @@ class Hypium {
      * Worker 线程的 asyncRun 会跳过 afterAll，保证 afterAll 只在主线程执行一次。
      */
     static async runAfterAllOnMainThread(suiteService, parallelSuiteDescs) {
-        console.info(`${TAG} zzzzzz runAfterAllOnMainThread ENTER, suites=${JSON.stringify(parallelSuiteDescs)}`);
+        console.info(`${TAG}  runAfterAllOnMainThread ENTER, suites=${JSON.stringify(parallelSuiteDescs)}`);
         for (const suiteDesc of parallelSuiteDescs) {
             const suiteItem = Hypium.findSuiteByDesc(suiteService.rootSuite, suiteDesc);
             if (!suiteItem) {
-                console.info(`${TAG} zzzzzz runAfterAllOnMainThread: suite "${suiteDesc}" not found, skip`);
+                console.info(`${TAG}  runAfterAllOnMainThread: suite "${suiteDesc}" not found, skip`);
                 continue;
             }
             if (suiteItem.afterAll && suiteItem.afterAll.length > 0) {
-                console.info(`${TAG} zzzzzz runAfterAllOnMainThread: suite "${suiteDesc}" run ${suiteItem.afterAll.length} afterAll hooks`);
+                console.info(`${TAG}  runAfterAllOnMainThread: suite "${suiteDesc}" run ${suiteItem.afterAll.length} afterAll hooks`);
                 try {
                     await suiteItem.runAsyncHookFunc('afterAll');
                 } catch (error) {
@@ -844,7 +844,7 @@ class Hypium {
                 }
             }
         }
-        console.info(`${TAG} zzzzzz runAfterAllOnMainThread EXIT`);
+        console.info(`${TAG}  runAfterAllOnMainThread EXIT`);
     }
 
     /**
@@ -861,7 +861,7 @@ class Hypium {
             summary.ignore += s.ignore || 0;
             summary.duration += s.duration || 0;
         }
-        console.info(`${TAG} zzzzzz aggregateParallelSummary result=${JSON.stringify(summary)}`);
+        console.info(`${TAG}  aggregateParallelSummary result=${JSON.stringify(summary)}`);
         return summary;
     }
 

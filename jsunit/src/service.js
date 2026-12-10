@@ -574,7 +574,7 @@ class SuiteService {
     execute() {
         const configService = this.coreContext.getDefaultService('config');
         console.info(`${TAG} SuiteService.execute: executeMode=${configService.executeMode}, assignedSuites=${JSON.stringify(configService.assignedSuites)}`);
-        console.info(`${TAG} zzzzzz SuiteService.execute ENTER`);
+        console.info(`${TAG}  SuiteService.execute ENTER`);
         if (configService.filterValid.length !== 0) {
             this.coreContext.fireEvents('task', 'incorrectFormat');
             return;
@@ -592,19 +592,19 @@ class SuiteService {
         console.info(`${TAG} rootSuite:` + JSON.stringify(this.rootSuite));
         let asyncExecute = async () => {
             await this.coreContext.fireEvents('task', 'taskStart');
-            console.info(`${TAG} zzzzzz SuiteService.execute asyncExecute START`);
+            console.info(`${TAG}  SuiteService.execute asyncExecute START`);
             // Worker parallel mode: only execute suites assigned to current worker
             if (configService.executeMode === 'worker' && configService.assignedSuites) {
-                console.info(`${TAG} zzzzzz SuiteService.execute dispatch → parallelRun (worker mode)`);
+                console.info(`${TAG}  SuiteService.execute dispatch → parallelRun (worker mode)`);
                 await this.rootSuite.parallelRun(this.coreContext);
             } else if (configService.executeMode === 'async') {
-                console.info(`${TAG} zzzzzz SuiteService.execute dispatch → asyncParallelRun (async mode)`);
+                console.info(`${TAG}  SuiteService.execute dispatch → asyncParallelRun (async mode)`);
                 await this.rootSuite.asyncParallelRun(this.coreContext);
             } else {
-                console.info(`${TAG} zzzzzz SuiteService.execute dispatch → asyncRun (serial mode)`);
+                console.info(`${TAG}  SuiteService.execute dispatch → asyncRun (serial mode)`);
                 await this.rootSuite.asyncRun(this.coreContext);
             }
-            console.info(`${TAG} zzzzzz SuiteService.execute asyncExecute DONE`);
+            console.info(`${TAG}  SuiteService.execute asyncExecute DONE`);
         };
         asyncExecute().then(async () => {
             await this.coreContext.fireEvents('task', 'taskDone');
@@ -1217,7 +1217,7 @@ SuiteService.Suite = class {
         const suiteService = coreContext.getDefaultService('suite');
         const specService = coreContext.getDefaultService('spec');
 
-        console.info(`${TAG} zzzzzz asyncRun ENTER suite "${this.description}", specs=${this.specs.length}, childSuites=${this.childSuites.length}`);
+        console.info(`${TAG}  asyncRun ENTER suite "${this.description}", specs=${this.specs.length}, childSuites=${this.childSuites.length}`);
 
         suiteService.setCurrentRunningSuite(this);
         suiteService.suitesStack.push(this);
@@ -1237,7 +1237,7 @@ SuiteService.Suite = class {
                 this.hookError = error;
             }
         } else {
-            console.info(`${TAG} zzzzzz asyncRun SKIP beforeAll (worker thread) suite "${this.description}"`);
+            console.info(`${TAG}  asyncRun SKIP beforeAll (worker thread) suite "${this.description}"`);
         }
 
         if (this.hookError !== null) {
@@ -1262,7 +1262,7 @@ SuiteService.Suite = class {
                 specService.setStatus(true);
             }
         } else {
-            console.info(`${TAG} zzzzzz asyncRun SKIP afterAll (worker thread) suite "${this.description}"`);
+            console.info(`${TAG}  asyncRun SKIP afterAll (worker thread) suite "${this.description}"`);
         }
 
         if (this.description !== '' && hasContent) {
@@ -1274,7 +1274,7 @@ SuiteService.Suite = class {
             suiteService.setCurrentRunningSuite(currentRunningSuite);
             suiteService.suitesStack.push(currentRunningSuite);
         }
-        console.info(`${TAG} zzzzzz asyncRun EXIT suite "${this.description}"`);
+        console.info(`${TAG}  asyncRun EXIT suite "${this.description}"`);
     }
 
     async runAsyncHookFunc(hookName) {
@@ -1295,7 +1295,7 @@ SuiteService.Suite = class {
         const specService = coreContext.getDefaultService('spec');
         const assignedSuites = configService.assignedSuites;
 
-        console.info(`${TAG} zzzzzz parallelRun ENTER, childSuites=${this.childSuites.length}, assignedSuites=${JSON.stringify(assignedSuites)}`);
+        console.info(`${TAG}  parallelRun ENTER, childSuites=${this.childSuites.length}, assignedSuites=${JSON.stringify(assignedSuites)}`);
 
         // Filter: only keep suites assigned to current worker
         const filteredSuites = this.childSuites.filter(
@@ -1310,11 +1310,11 @@ SuiteService.Suite = class {
                 console.info(`${TAG} parallelRun: breakOnError triggered, stopping`);
                 break;
             }
-            console.info(`${TAG} zzzzzz parallelRun suite "${suite.description}" START`);
+            console.info(`${TAG}  parallelRun suite "${suite.description}" START`);
             await suite.asyncRun(coreContext);
-            console.info(`${TAG} zzzzzz parallelRun suite "${suite.description}" DONE`);
+            console.info(`${TAG}  parallelRun suite "${suite.description}" DONE`);
         }
-        console.info(`${TAG} zzzzzz parallelRun EXIT`);
+        console.info(`${TAG}  parallelRun EXIT`);
     }
 
     // async execution mode: Promise concurrency pool executes parallelSuites, non-parallelizable segment executes nonParallelizableSuites
@@ -1324,11 +1324,11 @@ SuiteService.Suite = class {
         const suiteService = coreContext.getDefaultService('suite');
         const maxConcurrency = configService.maxConcurrency || 8;
 
-        console.info(`${TAG} zzzzzz asyncParallelRun ENTER, childSuites=${this.childSuites.length}, maxConcurrency=${maxConcurrency}`);
+        console.info(`${TAG}  asyncParallelRun ENTER, childSuites=${this.childSuites.length}, maxConcurrency=${maxConcurrency}`);
 
         // Collect top-level non-parallelizable describes (including upward propagation)
         const nonParallelizableDescs = suiteService.collectTopLevelNonParallelizableSuites(this, configService);
-        console.info(`${TAG} zzzzzz asyncParallelRun nonParallelizableDescs=${JSON.stringify(nonParallelizableDescs)}`);
+        console.info(`${TAG}  asyncParallelRun nonParallelizableDescs=${JSON.stringify(nonParallelizableDescs)}`);
 
         // Separate concurrent segment and non-parallelizable segment
         const parallelSuites = this.childSuites.filter(
@@ -1345,9 +1345,9 @@ SuiteService.Suite = class {
         configService.parallelSuitesCount = parallelSuites.length;
 
         // Concurrency pool executes parallelSuites
-        console.info(`${TAG} zzzzzz asyncParallelRun → runConcurrentSuites START`);
+        console.info(`${TAG}  asyncParallelRun → runConcurrentSuites START`);
         await this.runConcurrentSuites(parallelSuites, maxConcurrency, coreContext);
-        console.info(`${TAG} zzzzzz asyncParallelRun → runConcurrentSuites DONE`);
+        console.info(`${TAG}  asyncParallelRun → runConcurrentSuites DONE`);
 
         // Non-parallelizable segment executes nonParallelizableSuites
         for (const suite of nonParallelizableSuites) {
@@ -1356,33 +1356,33 @@ SuiteService.Suite = class {
                 break;
             }
             console.info(`${TAG} asyncParallelRun: non-parallelizable suite "${suite.description}" start`);
-            console.info(`${TAG} zzzzzz asyncParallelRun non-parallelizable suite "${suite.description}" START`);
+            console.info(`${TAG}  asyncParallelRun non-parallelizable suite "${suite.description}" START`);
             await suite.asyncRun(coreContext);
-            console.info(`${TAG} zzzzzz asyncParallelRun non-parallelizable suite "${suite.description}" DONE`);
+            console.info(`${TAG}  asyncParallelRun non-parallelizable suite "${suite.description}" DONE`);
             console.info(`${TAG} asyncParallelRun: non-parallelizable suite "${suite.description}" done`);
         }
-        console.info(`${TAG} zzzzzz asyncParallelRun EXIT`);
+        console.info(`${TAG}  asyncParallelRun EXIT`);
     }
 
     // Concurrency pool scheduling: limit the number of simultaneously pending Promises to maxConcurrency
     async runConcurrentSuites(suites, maxConcurrency, coreContext) {
         const total = suites.length;
         console.info(`${TAG} runConcurrentSuites: total=${total}, maxConcurrency=${maxConcurrency}`);
-        console.info(`${TAG} zzzzzz runConcurrentSuites ENTER, total=${total}, maxConcurrency=${maxConcurrency}`);
+        console.info(`${TAG}  runConcurrentSuites ENTER, total=${total}, maxConcurrency=${maxConcurrency}`);
 
         // Wrap each suite as a Promise with __settled flag
         const runOne = (suite, idx) => {
             console.info(`${TAG} runConcurrentSuites: launch suite[${idx}] "${suite.description}"`);
-            console.info(`${TAG} zzzzzz runConcurrentSuites LAUNCH suite[${idx}] "${suite.description}"`);
+            console.info(`${TAG}  runConcurrentSuites LAUNCH suite[${idx}] "${suite.description}"`);
             const wrapped = suite.asyncRun(coreContext)
                 .then(() => {
                     console.info(`${TAG} runConcurrentSuites: suite[${idx}] "${suite.description}" resolved`);
-                    console.info(`${TAG} zzzzzz runConcurrentSuites RESOLVED suite[${idx}] "${suite.description}"`);
+                    console.info(`${TAG}  runConcurrentSuites RESOLVED suite[${idx}] "${suite.description}"`);
                     wrapped.__settled = true;
                 })
                 .catch(err => {
                     console.info(`${TAG} runConcurrentSuites: suite[${idx}] "${suite.description}" rejected: ${err}`);
-                    console.info(`${TAG} zzzzzz runConcurrentSuites REJECTED suite[${idx}] "${suite.description}" err=${err}`);
+                    console.info(`${TAG}  runConcurrentSuites REJECTED suite[${idx}] "${suite.description}" err=${err}`);
                     wrapped.__settled = true;
                 });
             return wrapped;
@@ -1398,17 +1398,17 @@ SuiteService.Suite = class {
                 index++;
                 running.push(p);
             }
-            console.info(`${TAG} zzzzzz runConcurrentSuites WAITING, running=${running.length}, launched=${index}/${total}`);
+            console.info(`${TAG}  runConcurrentSuites WAITING, running=${running.length}, launched=${index}/${total}`);
             // Wait for any Promise to complete
             if (running.length > 0) {
                 await Promise.race(running);
                 // Remove completed Promises
                 running = running.filter(p => !p.__settled);
-                console.info(`${TAG} zzzzzz runConcurrentSuites RACE DONE, remaining running=${running.length}`);
+                console.info(`${TAG}  runConcurrentSuites RACE DONE, remaining running=${running.length}`);
             }
         }
         console.info(`${TAG} runConcurrentSuites: all ${total} suites done`);
-        console.info(`${TAG} zzzzzz runConcurrentSuites EXIT`);
+        console.info(`${TAG}  runConcurrentSuites EXIT`);
     }
 };
 
@@ -1464,10 +1464,10 @@ class SpecService {
             const currentSuiteDesc = suiteService.getCurrentRunningSuite().description;
             if (configService.assignedSuites.indexOf(currentSuiteDesc) === -1) {
                 console.info(`${TAG}worker mode: skip it ${desc} (suite ${currentSuiteDesc} not assigned)`);
-                console.info(`${TAG} zzzzzz it SKIP "${desc}" (suite "${currentSuiteDesc}" not in assignedSuites)`);
+                console.info(`${TAG}  it SKIP "${desc}" (suite "${currentSuiteDesc}" not in assignedSuites)`);
                 return;
             }
-            console.info(`${TAG} zzzzzz it REGISTER "${desc}" (suite "${currentSuiteDesc}" assigned)`);
+            console.info(`${TAG}  it REGISTER "${desc}" (suite "${currentSuiteDesc}" assigned)`);
         }
         // It-level sub-worker mode: only register the assigned spec (others skipped)
         if (configService.assignedSpecs && configService.assignedSpecs.length > 0) {
@@ -1475,7 +1475,7 @@ class SpecService {
                 console.info(`${TAG} it sub-worker mode: skip it ${desc} (not in assignedSpecs)`);
                 return;
             }
-            console.info(`${TAG} zzzzzz it REGISTER "${desc}" (assignedSpecs match)`);
+            console.info(`${TAG}  it REGISTER "${desc}" (assignedSpecs match)`);
         }
         // Parameter disambiguation:
         //   it(name, attr, fn, timeout: number, tag?: string)  → historical signature
