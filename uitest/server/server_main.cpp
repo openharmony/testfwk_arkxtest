@@ -259,6 +259,10 @@ namespace OHOS::uitest {
                 case 'c':
                     if (optarg == nullptr) {
                         params.insert(pair<char, string>(opt, "true"));
+                    } else if (opt == 'c' && strcmp(optarg, "true") && strcmp(optarg, "false")) {
+                        PrintToConsole("Invalid params");
+                        PrintToConsole(usage);
+                        return EXIT_FAILURE;
                     } else {
                         params.insert(pair<char, string>(opt, optarg));
                     }
