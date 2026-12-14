@@ -102,7 +102,7 @@ namespace OHOS::uitest {
     "  scrollBackward -w <windowId> -a <accessibilityId> [-d <displayId>]          scroll backward on the target\n"
     "--version                                                                        print current tool version\n";
 
-    const std::string VERSION = "7.1.0.3";
+    const std::string VERSION = "7.1.0.4";
     struct option g_longoptions[] = {
         {nullptr, required_argument, nullptr, 'p'},
         {nullptr, required_argument, nullptr, 'd'},

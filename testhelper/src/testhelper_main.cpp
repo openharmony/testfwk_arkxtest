@@ -23,7 +23,7 @@
 
 namespace OHOS::testhelper {
     // Constants
-    constexpr const char* VERSION = "1.1.0";
+    constexpr const char* VERSION = "1.1.1";
     constexpr const char* HELP_MSG = R"(
 Usage:
   testhelper <command> [options]
