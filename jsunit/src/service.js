@@ -261,7 +261,7 @@ class SuiteService {
         }
         this.suiteSkipReason = '';
         this.isSkipSuite = false;
-        if (typeof this.coreContext.getServices('dataDriver') !== 'undefined' && configService['dryRun'] !== 'true') {
+        if (typeof this.coreContext.getServices('dataDriver') !== 'undefined' && configService.dryRun !== 'true') {
             let suiteStress = this.coreContext.getServices('dataDriver').dataDriver.getSuiteStress(desc);
             for (let i = 1; i < suiteStress; i++) {
                 this.currentRunningSuite.childSuites.push(suite);
@@ -626,8 +626,8 @@ class SuiteService {
     collectTopLevelNonParallelizableSuites(rootSuite, configService) {
         const nonParallelizableTopLevel = [];
         for (const suite of rootSuite.childSuites) {
-            const isNonParallelizable = suite.isParallelizable === false
-                || this.hasNonParallelizableDescendant(suite);
+            const isNonParallelizable = suite.isParallelizable === false ||
+                this.hasNonParallelizableDescendant(suite);
             if (isNonParallelizable) {
                 nonParallelizableTopLevel.push(suite.description);
             }
@@ -1084,23 +1084,30 @@ SuiteService.Suite = class {
             }
             console.info(`${TAG} runConcurrentSpecsViaWorker: merged ${subReportBuffer.length} reportBuffer entries from sub-Worker (buffered)`);
         } else {
-            // Parent is main thread (e.g. runSerialPhase with it-level sub-Workers):
-            // replay entries directly to delegator, since main thread doesn't buffer.
-            // Skip 'taskDone' entries: the final OHOS_REPORT_RESULT must only be
-            // printed once by the main thread's own taskDone, not by each sub-Worker.
-            let replayedCount = 0;
-            for (const entry of subReportBuffer) {
-                if (entry.type === 'taskDone') {
-                    continue;
-                }
-                if (entry.messages && Array.isArray(entry.messages)) {
-                    for (const msg of entry.messages) {
-                        await SysTestKit.print(msg);
-                    }
-                    replayedCount++;
-                }
-            }
+            // Parent is main thread: replay entries directly to delegator, skip 'taskDone'.
+            const replayedCount = await this.replayReportBufferDirectly(subReportBuffer);
             console.info(`${TAG} runConcurrentSpecsViaWorker: replayed ${replayedCount} reportBuffer entries from sub-Worker (direct, taskDone skipped)`);
+        }
+    }
+
+    // Replay report buffer entries directly to delegator (main thread, taskDone skipped).
+    async replayReportBufferDirectly(subReportBuffer) {
+        let replayedCount = 0;
+        for (const entry of subReportBuffer) {
+            if (entry.type === 'taskDone') {
+                continue;
+            }
+            if (entry.messages && Array.isArray(entry.messages)) {
+                await this.replayMessages(entry.messages);
+                replayedCount++;
+            }
+        }
+        return replayedCount;
+    }
+
+    async replayMessages(messages) {
+        for (const msg of messages) {
+            await SysTestKit.print(msg);
         }
     }
 
@@ -1199,7 +1206,9 @@ SuiteService.Suite = class {
 
         while (index < total || running.length > 0) {
             while (running.length < itWorkerBudget && index < total) {
-                const p = this.launchWorkerSpec(concurrentSpecs[index], index, coreContext, specService, ohReport, itWorkerScriptUrl, abilityDelegatorArguments, suiteDesc);
+                const p = this.launchWorkerSpec(
+                    concurrentSpecs[index], index, coreContext, specService, ohReport, itWorkerScriptUrl, abilityDelegatorArguments, suiteDesc
+                );
                 index++;
                 running.push(p);
             }
@@ -1225,7 +1234,7 @@ SuiteService.Suite = class {
         // 默认 ReportService（id='default'），它没有 isParallelWorker/reportBuffer 字段。
         // 必须通过 getServices('report')['report'] 拿到 OhReport 实例。
         const reportServices = coreContext.getServices('report');
-        const ohReport = reportServices ? reportServices['report'] : null;
+        const ohReport = reportServices ? reportServices.report : null;
 
         const { itWorkerBudget, suiteLevelConcurrency, globalMaxConcurrency, suiteWorkerCount } = this.computeItWorkerBudget(configService);
 
@@ -1248,7 +1257,9 @@ SuiteService.Suite = class {
         // avoids double-reporting. We only update specItem.fail/error/isSkip so that the
         // parent Worker's getSummary() (which traverses suite.specs) counts correctly.
 
-        await this.runWorkerSpecPool(concurrentSpecs, coreContext, specService, ohReport, itWorkerScriptUrl, abilityDelegatorArguments, suiteDesc, itWorkerBudget);
+        await this.runWorkerSpecPool(
+            concurrentSpecs, coreContext, specService, ohReport, itWorkerScriptUrl, abilityDelegatorArguments, suiteDesc, itWorkerBudget
+        );
 
         console.info(`${TAG} runConcurrentSpecsViaWorker: all ${concurrentSpecs.length} concurrent specs done`);
     }
@@ -1597,7 +1608,7 @@ class SpecService {
         if (suiteService.getCurrentRunningSuite().isSkip && !spec.isSkip) {
             configService.filterXdescribe.push(suiteService.getCurrentRunningSuite().description);
         }
-        if (typeof this.coreContext.getServices('dataDriver') !== 'undefined' && configService['dryRun'] !== 'true') {
+        if (typeof this.coreContext.getServices('dataDriver') !== 'undefined' && configService.dryRun !== 'true') {
             let specStress = this.coreContext.getServices('dataDriver').dataDriver.getSpecStress(desc);
             for (let i = 1; i < specStress; i++) {
                 this.totalTest++;
@@ -1605,7 +1616,7 @@ class SpecService {
             }
         }
         // dryRun mode doesn't count stress test duplicate data
-        if (configService['dryRun'] !== 'true') {
+        if (configService.dryRun !== 'true') {
             let stress = configService.getStress(); // CLI-configured stress test
             console.info(`${TAG}stress length : ${stress}`);
             for (let i = 1; i < stress; i++) {
@@ -1821,22 +1832,27 @@ class ExpectService {
                 result.actualValue = actualValue;
                 result.checkFunc = matcherName;
                 if (!result.pass) {
-                    const assertError = new AssertException(result.message);
                     // Only set hookError if there's no current spec (hook context).
                     // Do NOT set spec.fail here — the thrown assertError will be caught
                     // by asyncRunSpecs/run catch block, which sets specItem.fail on the
                     // CORRECT spec. Setting spec.fail here would write to whatever
                     // currentRunningSpec points to, which under describe-level concurrency
                     // may be a different suite's spec, causing pass/fail misattribution.
-                    const spec = specService.getCurrentRunningSpec();
-                    if (!spec) {
-                        const suite = suiteService.getCurrentRunningSuite() || currentRunningSuite;
-                        suite.hookError = assertError;
-                    }
-                    throw assertError;
+                    ExpectService.throwAssertFailure(result, specService, suiteService, currentRunningSuite);
                 }
             });
         };
+    }
+
+    // Build and throw the AssertException, setting hookError when no current spec exists.
+    static throwAssertFailure(result, specService, suiteService, currentRunningSuite) {
+        const assertError = new AssertException(result.message);
+        const spec = specService.getCurrentRunningSpec();
+        if (!spec) {
+            const suite = suiteService.getCurrentRunningSuite() || currentRunningSuite;
+            suite.hookError = assertError;
+        }
+        throw assertError;
     }
 
     handleWithoutAssertPromise(_this, wrappedMatchers, matcherName, actualValue, currentRunningSpec, currentRunningSuite) {

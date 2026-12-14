@@ -85,10 +85,10 @@ export class Hypium {
 
   // Extracted from parseSuite: parses the "params" section.
   private static parseSuiteParams(item: jsonx.JsonElement): Record<string, AnyType> | Record<string, AnyType>[] {
-    if (item.tryGetElement("params") === undefined) {
-      return {};
+    if (item.tryGetElement('params') === undefined) {
+      return {} as Record<string, AnyType>;
     }
-    const paramsElement = item.getElement("params");
+    const paramsElement = item.getElement('params');
     const paramsValue = paramsElement.tryAsArray();
     if (Array.isArray(paramsValue)) {
       const paramsArray: Record<string, AnyType>[] = [];
@@ -393,9 +393,9 @@ export class Hypium {
     await Hypium.runBeforeAllOnMainThread(suiteService, parallelSuiteDescs);
     const startTime = SysTestKit.getRealTime();
 
-    let suiteBatches: string[][] = new Array<string[]>();
+    let suiteBatches: string[][] = [];
     if (parallelSuiteDescs.length === 0) {
-      suiteBatches = new Array<string[]>();
+      suiteBatches = [];
     } else if (parallelSuiteDescs.length === 1 || wn <= 1) {
       suiteBatches = [parallelSuiteDescs];
     } else {
@@ -425,23 +425,25 @@ export class Hypium {
     console.info(`${TAG}, effectiveWorkerNum=${effectiveWorkerNum}, suiteWorkerCount=${suiteWorkerCount}`);
 
     // Spawn one EAWorker per non-empty batch.
-    const wrappedPromises: Promise<WorkerResultIF | null>[] = new Array<Promise<WorkerResultIF | null>>();
+    const wrappedPromises: Promise<WorkerResultIF | null>[] = [];
     for (let i = 0; i < suiteBatches.length; i++) {
       const assigned = suiteBatches[i];
       let p: Promise<WorkerResultIF | null>;
       if (assigned.length === 0) {
         const emptySummary: TestcaseSummaryIF = {
-          total: 0, failure: 0, error: 0, pass: 0, ignore: 0, duration: 0, itItemList: new Array<ItItemIF>()
+          total: 0, failure: 0, error: 0, pass: 0, ignore: 0, duration: 0, itItemList: []
         };
         const emptyResult: WorkerResultIF = {
           currentThreadName: `worker_${i}`,
           summary: emptySummary,
-          reportBuffer: new Array<ReportBufferEntryIF>(),
-          assignedSuites: new Array<string>()
+          reportBuffer: [],
+          assignedSuites: []
         } as WorkerResultIF;
         p = Promise.resolve(emptyResult).then((r: WorkerResultIF): WorkerResultIF | null => r);
       } else {
-        p = Hypium.createParallelEAWorkerPromise(i, testsuite, abilityDelegator, abilityDelegatorArguments, assigned, effectiveWorkerNum, suiteWorkerCount)
+        p = Hypium.createParallelEAWorkerPromise(
+          i, testsuite, abilityDelegator, abilityDelegatorArguments, assigned, effectiveWorkerNum, suiteWorkerCount
+        )
           .then((r: WorkerResultIF): WorkerResultIF | null => r)
           .catch((): WorkerResultIF | null => null);
       }
@@ -449,7 +451,7 @@ export class Hypium {
     }
 
     const settledResults = await Promise.all(wrappedPromises);
-    const allResults: WorkerResultIF[] = new Array<WorkerResultIF>();
+    const allResults: WorkerResultIF[] = [];
     for (const r of settledResults) {
       if (r !== null) {
         allResults.push(r);
@@ -541,7 +543,9 @@ export class Hypium {
         const wCore = new Core();
         wCore.msgHandle = msgHandler;
         Core.instance!.set(wCore);
-        Hypium.hypiumParallelWorkerTestEA(abilityDelegator, abilityDelegatorArguments, testsuite, assignedSuites, workerNum, suiteWorkerCount);
+        Hypium.hypiumParallelWorkerTestEA(
+          abilityDelegator, abilityDelegatorArguments, testsuite, assignedSuites, workerNum, suiteWorkerCount
+        );
       });
 
       eaWorker.setUncaughtExceptionHandler((e: Error) => {
@@ -624,7 +628,7 @@ export class Hypium {
   static distributeSuites(allSuiteDescs: string[], workerNum: number): string[][] {
     const batches: string[][] = [];
     for (let i = 0; i < workerNum; i++) {
-      batches.push(new Array<string>());
+      batches.push([]);
     }
     for (let idx = 0; idx < allSuiteDescs.length; idx++) {
       batches[(idx % workerNum).toInt()].push(allSuiteDescs[idx]);
@@ -748,7 +752,7 @@ export class Hypium {
   // Sum all worker summaries into one.
   static aggregateParallelSummary(allResults: WorkerResultIF[]): TestcaseSummaryIF {
     const summary: TestcaseSummaryIF = {
-      total: 0, failure: 0, error: 0, pass: 0, ignore: 0, duration: 0, itItemList: new Array<ItItemIF>()
+      total: 0, failure: 0, error: 0, pass: 0, ignore: 0, duration: 0, itItemList: []
     };
     for (const result of allResults) {
       const s = result.summary;
@@ -792,7 +796,7 @@ export class Hypium {
       duration: 0
     };
     Promise.all(workerPromiseArray).then(async (items: Array<TestcaseSummaryIF>) => {
-      let allItemList = new Array<ItItemIF>();
+      let allItemList: ItItemIF[] = [];
       Hypium.handleWorkerTestResult(ret, allItemList, items);
       const retResult: TestcaseRet = {
         total: 0,

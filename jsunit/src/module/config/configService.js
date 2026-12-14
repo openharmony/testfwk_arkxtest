@@ -45,12 +45,12 @@ class ConfigService {
         this.executeMode = 'serial';  // 'serial' | 'worker' | 'async'
         this.maxConcurrency = null;   // Concurrency (Worker count / Promise pool size); null = use entry-function default
         this.assignedSuites = null;   // Suites assigned to current worker in worker mode
-        this.assignedSpecs = null;    // Specs assigned to current it-level sub-worker (worker mode only)
+        this.assignedSpecs = null; // Specs assigned to current it-level sub-worker (worker mode only)
         // Fields used by it-level concurrency (runConcurrentSpecs) to compute
         // the it-level pool size = floor(maxConcurrency / suiteLevelConcurrency).
-        this.parallelSuitesCount = null;  // async mode: number of concurrently running top-level describes
-        this.workerNum = null;             // worker mode: number of Worker threads
-        this.itWorkerScriptUrl = null;     // worker mode: sub-Worker script URL for it-level concurrency
+        this.parallelSuitesCount = null; // async mode: number of concurrently running top-level describes
+        this.workerNum = null; // worker mode: number of Worker threads
+        this.itWorkerScriptUrl = null; // worker mode: sub-Worker script URL for it-level concurrency
     }
 
     init(coreContext) {

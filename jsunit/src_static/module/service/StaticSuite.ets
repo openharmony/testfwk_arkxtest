@@ -26,20 +26,21 @@ import { SuiteService } from './SuiteService';
 import { OhReport } from '../report/OhReport';
 import { SysTestKit } from '../kit/SysTestKit';
 import { ExpectExtend } from '../assert/ExpectExtend';
+import abilityDelegatorRegistry from '@ohos.app.ability.abilityDelegatorRegistry';
 
 let tempSuiteService: SuiteService = new SuiteService({ id: '' });
 
 // Wrapper for Promise.race pool scheduling: ArkTS cannot attach a __settled flag
 // to a Promise instance, so each launched promise is paired with a mutable entry.
 class PoolEntry {
-  promise: Promise<void> = Promise.resolve();
-  settled: boolean = false;
+  public promise: Promise<void> = Promise.resolve();
+  public settled: boolean = false;
 }
 
 class StaticSuite {
   public description: string;
-  public specs: Array<StaticSpec>;
-  public childSuites: Array<StaticSuite>;
+  public specs: StaticSpec[];
+  public childSuites: StaticSuite[];
   public beforeItSpecified: Map<string | string[], (() => void) | (() => Promise<void>)>;
   public afterItSpecified: Map<string | string[], (() => void) | (() => Promise<void>)>;
   public duration: int;
@@ -56,8 +57,8 @@ class StaticSuite {
   public isParallelizable: boolean;
   constructor(attrs: StaticServiceIF) {
     this.description = attrs.description;
-    this.childSuites = new Array<StaticSuite>();
-    this.specs = new Array<StaticSpec>();
+    this.childSuites = [];
+    this.specs = [];
     this.beforeAll = new Set<(() => void) | (() => Promise<void>)>();
     this.afterAll = new Set<(() => void) | (() => Promise<void>)>();
     this.beforeEach = new Set<(() => void) | (() => Promise<void>)>();
@@ -235,7 +236,13 @@ class StaticSuite {
     }
   }
 
-  private async runSerialSpecSegment(serialSpecs: Array<StaticSpec>, coreContext: Core, specService: SpecService, suiteService: SuiteService, isAsyncConcurrent: boolean): Promise<void> {
+  private async runSerialSpecSegment(
+    serialSpecs: StaticSpec[],
+    coreContext: Core,
+    specService: SpecService,
+    suiteService: SuiteService,
+    isAsyncConcurrent: boolean
+  ): Promise<void> {
     for (let specItem of serialSpecs) {
       if (specItem) {
         specService.setCurrentRunningSpec(specItem);
@@ -289,8 +296,8 @@ class StaticSuite {
     const isAsyncConcurrent = configService.executeMode === 'async';
 
     // Group specs: concurrent (parallelizable suite + parallelizable spec) vs serial.
-    const serialSpecs = new Array<StaticSpec>();
-    const concurrentSpecs = new Array<StaticSpec>();
+    const serialSpecs: StaticSpec[] = [];
+    const concurrentSpecs: StaticSpec[] = [];
     for (const specItem of this.specs) {
       if (enableItConcurrency && this.isParallelizable !== false && specItem.isParallelizable !== false) {
         concurrentSpecs.push(specItem);
@@ -344,7 +351,12 @@ class StaticSuite {
   }
 
   // Extracted from runConcurrentSpecs: runs one spec with full hook chain.
-  private async runOneConcurrentSpec(specItem: StaticSpec, coreContext: Core, specService: SpecService, suiteService: SuiteService): Promise<void> {
+  private async runOneConcurrentSpec(
+    specItem: StaticSpec,
+    coreContext: Core,
+    specService: SpecService,
+    suiteService: SuiteService
+  ): Promise<void> {
     let breakOnError = this.isRun(coreContext);
     if (breakOnError) {
       return;
@@ -375,7 +387,7 @@ class StaticSuite {
     await coreContext.fireEvents('spec', 'specDone');
   }
 
-  async runConcurrentSpecs(concurrentSpecs: Array<StaticSpec>, coreContext: Core): Promise<void> {
+  async runConcurrentSpecs(concurrentSpecs: StaticSpec[], coreContext: Core): Promise<void> {
     const cService = coreContext.getDefaultService('config');
     const sService = coreContext.getDefaultService('spec');
     const suiteSvc = coreContext.getDefaultService('suite');
@@ -388,7 +400,7 @@ class StaticSuite {
     const itPoolSize = this.computeItPoolSize(configService);
 
     let index = 0;
-    let running: Array<PoolEntry> = new Array<PoolEntry>();
+    let running: PoolEntry[] = [];
     const total = concurrentSpecs.length;
     while (index < total || running.length > 0) {
       while (running.length < itPoolSize && index < total) {
@@ -415,7 +427,17 @@ class StaticSuite {
   // chain. Results return via concurrency.MessageHandler; the parent merges
   // the sub-worker's reportBuffer into its own for main-thread replay.
   // Extracted from runConcurrentSpecsViaEAWorker: creates and runs a single sub-EAWorker for one spec.
-  private runOneSpecViaEAWorker(specItem: StaticSpec, idx: number, coreContext: Core, specService: SpecService, ohReport: OhReport, ts: () => void, dlg: abilityDelegatorRegistry.AbilityDelegator, args: abilityDelegatorRegistry.AbilityDelegatorArgs, suiteDesc: string): Promise<void> {
+  private runOneSpecViaEAWorker(
+    specItem: StaticSpec,
+    idx: number,
+    coreContext: Core,
+    specService: SpecService,
+    ohReport: OhReport,
+    ts: () => void,
+    dlg: abilityDelegatorRegistry.AbilityDelegator,
+    args: abilityDelegatorRegistry.AbilityDelegatorArgs,
+    suiteDesc: string
+  ): Promise<void> {
     return new Promise<void>((resolve: (value: PromiseLike<void>) => void, reject: (e: Error) => void) => {
       const subWorker = new EAWorker(`parallel_it_${idx}_${specItem.description}`);
       subWorker.start();
@@ -462,7 +484,15 @@ class StaticSuite {
   }
 
   // Extracted from runOneSpecViaEAWorker: sets up the sub-EAWorker postTask closure.
-  private setupSubWorkerPostTask(subWorker: EAWorker, msgHandler: concurrency.MessageHandler, specItem: StaticSpec, dlg: abilityDelegatorRegistry.AbilityDelegator, args: abilityDelegatorRegistry.AbilityDelegatorArgs, ts: () => void, suiteDesc: string): void {
+  private setupSubWorkerPostTask(
+    subWorker: EAWorker,
+    msgHandler: concurrency.MessageHandler,
+    specItem: StaticSpec,
+    dlg: abilityDelegatorRegistry.AbilityDelegator,
+    args: abilityDelegatorRegistry.AbilityDelegatorArgs,
+    ts: () => void,
+    suiteDesc: string
+  ): void {
     subWorker.postTask(() => {
       const wCore = new Core();
       wCore.msgHandle = msgHandler;
@@ -513,15 +543,27 @@ class StaticSuite {
   }
 
   // Extracted from runConcurrentSpecsViaEAWorker: Promise.race pool scheduling.
-  private async eaWorkerPoolSchedule(concurrentSpecs: Array<StaticSpec>, itWorkerBudget: number, coreContext: Core, specService: SpecService, rep: OhReport, ts: () => void, dlg: abilityDelegatorRegistry.AbilityDelegator, args: abilityDelegatorRegistry.AbilityDelegatorArgs, suiteDesc: string): Promise<void> {
+  private async eaWorkerPoolSchedule(
+    concurrentSpecs: StaticSpec[],
+    itWorkerBudget: number,
+    coreContext: Core,
+    specService: SpecService,
+    rep: OhReport,
+    ts: () => void,
+    dlg: abilityDelegatorRegistry.AbilityDelegator,
+    args: abilityDelegatorRegistry.AbilityDelegatorArgs,
+    suiteDesc: string
+  ): Promise<void> {
     let index = 0;
-    let running: Array<PoolEntry> = new Array<PoolEntry>();
+    let running: PoolEntry[] = [];
     const total = concurrentSpecs.length;
     while (index < total || running.length > 0) {
       while (running.length < itWorkerBudget && index < total) {
         const entry = new PoolEntry();
         const idx = index;
-        entry.promise = this.runOneSpecViaEAWorker(concurrentSpecs[idx], idx, coreContext, specService, rep, ts, dlg, args, suiteDesc)
+        entry.promise = this.runOneSpecViaEAWorker(
+          concurrentSpecs[idx], idx, coreContext, specService, rep, ts, dlg, args, suiteDesc
+        )
           .then(() => { entry.settled = true; })
           .catch(() => { entry.settled = true; });
         index++;
@@ -535,7 +577,7 @@ class StaticSuite {
     }
   }
 
-  async runConcurrentSpecsViaEAWorker(concurrentSpecs: Array<StaticSpec>, coreContext: Core): Promise<void> {
+  async runConcurrentSpecsViaEAWorker(concurrentSpecs: StaticSpec[], coreContext: Core): Promise<void> {
     const cService = coreContext.getDefaultService('config');
     if (cService === null) {
       return;
@@ -561,7 +603,10 @@ class StaticSuite {
       await this.runConcurrentSpecs(concurrentSpecs, coreContext);
       return;
     }
-    await this.eaWorkerPoolSchedule(concurrentSpecs, itWorkerBudget, coreContext, specService, ohReport!, testsuiteRef!, delegatorRef!, argsRef!, suiteDesc);
+    await this.eaWorkerPoolSchedule(
+      concurrentSpecs, itWorkerBudget, coreContext, specService,
+      ohReport!, testsuiteRef!, delegatorRef!, argsRef!, suiteDesc
+    );
   }
 
   async asyncRunChildSuites(coreContext: Core): Promise<void> {
@@ -621,7 +666,12 @@ class StaticSuite {
   }
 
   // Extracted from asyncRun: runs beforeAll, specs, childSuites, afterAll.
-  private async runSuiteHooks(coreContext: Core, specService: SpecService, suiteService: SuiteService, isWorkerThread: boolean): Promise<void> {
+  private async runSuiteHooks(
+    coreContext: Core,
+    specService: SpecService,
+    suiteService: SuiteService,
+    isWorkerThread: boolean
+  ): Promise<void> {
     if (!isWorkerThread) {
       try {
         await this.runAsyncHookFunc(this.beforeAll, 'beforeAll');
@@ -665,7 +715,7 @@ class StaticSuite {
     const configService = cService as ConfigService;
     const specService = spService as SpecService;
     const rawAssigned = configService.assignedSuites;
-    const assignedSuites: string[] = rawAssigned !== null ? rawAssigned : new Array<string>();
+    const assignedSuites: string[] = rawAssigned !== null ? rawAssigned : [];
 
     const filteredSuites = this.childSuites.filter((suite: StaticSuite) => {
       return assignedSuites.indexOf(suite.description) !== -1;
@@ -716,10 +766,10 @@ class StaticSuite {
   }
 
   // Concurrency pool: limit simultaneously pending suite Promises to maxConcurrency.
-  async runConcurrentSuites(suites: Array<StaticSuite>, maxConcurrency: number, coreContext: Core): Promise<void> {
+  async runConcurrentSuites(suites: StaticSuite[], maxConcurrency: number, coreContext: Core): Promise<void> {
     const total = suites.length;
     let index = 0;
-    let running: Array<PoolEntry> = new Array<PoolEntry>();
+    let running: PoolEntry[] = [];
 
     while (index < total || running.length > 0) {
       while (running.length < maxConcurrency && index < total) {

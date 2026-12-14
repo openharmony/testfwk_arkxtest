@@ -152,7 +152,9 @@ class SpecService {
             const fn = func as () => void;
             processedFunc = processFunc(coreContext, fn, timeout);
           }
-          const spec = new StaticSpec({ description: desc, fi: filter, asyncFn: processedFunc, isParallelizable: isParallelizable });
+          const spec = new StaticSpec({
+            description: desc, fi: filter, asyncFn: processedFunc, isParallelizable: isParallelizable
+          });
           if (this.isSkipSpec) {
             spec.isSkip = true;
             spec.skipReason = this.specSkipReason;

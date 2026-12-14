@@ -39,7 +39,7 @@ class OhReport {
   public msgHandle: concurrency.MessageHandler |null = null;
   // Parallel worker buffering
   public isParallelWorker: boolean;
-  public reportBuffer: Array<ReportBufferEntryIF>;
+  public reportBuffer: ReportBufferEntryIF[];
   constructor(attr: ReportAttrIF) {
     this.delegator = attr.delegator;
     this.abilityDelegatorArguments = attr.abilityDelegatorArguments;
@@ -51,7 +51,7 @@ class OhReport {
     this.suiteService = null;
     this.specService = null;
     this.isParallelWorker = false;
-    this.reportBuffer = new Array<ReportBufferEntryIF>();
+    this.reportBuffer = [];
   }
 
   init(coreContext: Core): void {
@@ -78,7 +78,7 @@ class OhReport {
   setParallelMode(enabled: boolean): void {
     this.isParallelWorker = enabled;
     if (enabled) {
-      this.reportBuffer = new Array<ReportBufferEntryIF>();
+      this.reportBuffer = [];
       this.index = 0;
     }
   }
@@ -195,7 +195,7 @@ class OhReport {
     if (this.abilityDelegatorArguments !== null) {
       const suite = this.suiteService;
       if (suite) {
-        let specArr = new Array<StaticSpec>();
+        let specArr: StaticSpec[] = [];
         suite.getAllChildSuiteNum(suite.getCurrentRunningSuite(), specArr);
         let message = '\n' + `${PrintTag.OHOS_REPORT_SUM}: ` + specArr.length;
         suite.setCurrentRunningSuiteDesc(suite.getRootSuite(), suite.getCurrentRunningSuite(), '');
@@ -298,7 +298,7 @@ class OhReport {
       const stack = error.stack;
       let errorStack = stack ? stack.slice(0, -1) : '';
       const errMsg = error.message;
-      let errorMsg = errMsg ? errMsg.slice(0, maxLen) : '';
+      let errorMsg = errMsg ? errMsg.slice(0, maxLen.toInt()) : '';
       messageStack = `${PrintTag.OHOS_REPORT_STATUS}: stack=` + errorStack;
       messageCode += `${PrintTag.OHOS_REPORT_STATUS}: stream=`;
       messageCode += spec.expectMsg !== '' ? `message: ${spec.expectMsg}, Error in ${spec.description}, ${errorMsg}` : `Error in ${spec.description}, ${errorMsg}`;
@@ -307,7 +307,7 @@ class OhReport {
       const fStack = fail.stack;
       let failStack = fStack ? fStack.slice(0, -1) : '';
       const fMsg = fail.message;
-      let failMsg = fMsg ? fMsg.slice(0, maxLen) : '';
+      let failMsg = fMsg ? fMsg.slice(0, maxLen.toInt()) : '';
       messageStack = `${PrintTag.OHOS_REPORT_STATUS}: stack=` + failStack;
       messageCode += `${PrintTag.OHOS_REPORT_STATUS}: stream=`;
       messageCode += spec.expectMsg !== '' ? `message: ${spec.expectMsg}, Error in ${spec.description}, ${failMsg}` : `Error in ${spec.description}, ${failMsg}`;

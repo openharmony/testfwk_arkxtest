@@ -19,7 +19,8 @@ import { AnyType, HookFuncType, ItfnType } from './module/types/common';
 import { AssertMatcher } from './module/service/ExpectService';
 import { SuiteOptions, ItOptions } from './interface';
 
-const hypiumDescribe: (desc: string, optionsOrFunc: SuiteOptions | (() => void), func?: (() => void)) => void = (desc: string, optionsOrFunc: SuiteOptions | (() => void), func?: (() => void)): void => {
+const hypiumDescribe: (desc: string, optionsOrFunc: SuiteOptions | (() => void), func?: (() => void)) => void =
+  (desc: string, optionsOrFunc: SuiteOptions | (() => void), func?: (() => void)): void => {
   const core = Core.getInstance();
   if (core) {
     return (core as Core).describe(desc, optionsOrFunc, func);

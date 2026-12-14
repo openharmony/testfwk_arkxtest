@@ -56,7 +56,7 @@ class Hypium {
             return Hypium.hypiumAsyncTest(abilityDelegator, abilityDelegatorArguments, testsuite);
         }
         if (executeMode === 'worker') {
-            const scriptURL = "entry_test/ets/worker/__parallelWorker.ets";
+            const scriptURL = 'entry_test/ets/worker/__parallelWorker.ets';
             console.info(`${TAG}  hypiumTest → hypiumParallelTest, scriptURL=${scriptURL}`);
             return Hypium.hypiumParallelTest(abilityDelegator, abilityDelegatorArguments, testsuite, scriptURL);
         }
@@ -313,25 +313,11 @@ class Hypium {
         // beforeAll 在主线程执行一次（Worker 跳过），用于设置系统级/文件级等可被 Worker 读取的外部状态
         await Hypium.runBeforeAllOnMainThread(suiteService, parallelSuiteDescs);
         let startTime = await SysTestKit.getRealTime();
-        let workerPromises = [];
-        // 实际并发运行的 suite 级 Worker 数（非空批次数），传播给每个 Worker，
-        // Worker 内 runConcurrentSpecsViaWorker 用它把全局 maxConcurrency 预算均分，
-        // 否则每个 Worker 各自算出满额预算，it 级子 Worker 总数会超出 maxConcurrency。
+        // 实际并发运行的 suite 级 Worker 数（非空批次数），传播给每个 Worker
         const suiteWorkerCount = suiteBatches.filter(b => b.length > 0).length;
-        for (let i = 0; i < workerNum; i++) {
-            const assignedSuites = suiteBatches[i];
-            if (assignedSuites.length === 0) {
-                // 没有分配到 suite 的 worker 空跑
-                workerPromises.push(Promise.resolve({
-                    currentThreadName: `worker_${i}`,
-                    summary: { total: 0, failure: 0, error: 0, pass: 0, ignore: 0, duration: 0 },
-                    reportBuffer: [],
-                    assignedSuites: []
-                }));
-            } else {
-                workerPromises.push(Hypium.createParallelWorkerPromise(i, assignedSuites, abilityDelegator, abilityDelegatorArguments, workerScriptUrl, suiteWorkerCount));
-            }
-        }
+        let workerPromises = Hypium.createWorkerPromises(
+            suiteBatches, workerNum, abilityDelegator, abilityDelegatorArguments, workerScriptUrl, suiteWorkerCount
+        );
         console.info(`${TAG}  hypiumParallelTest all ${workerNum} worker promises created`);
 
         // 阶段 4: 等待所有 Worker 完成
@@ -339,14 +325,7 @@ class Hypium {
             const results = await Promise.allSettled(workerPromises);
             console.info(`${TAG}, all workers completed`);
             console.info(`${TAG}  hypiumParallelTest ALL WORKERS COMPLETED, results=${results.length}`);
-            let allResults = [];
-            for (const result of results) {
-                if (result.status === 'fulfilled') {
-                    allResults.push(result.value);
-                } else {
-                    console.error(`${TAG}, worker error: ${JSON.stringify(result.reason)}`);
-                }
-            }
+            let allResults = Hypium.collectFulfilledResults(results);
             console.info(`${TAG}  hypiumParallelTest fulfilled count=${allResults.length}`);
 
             // afterAll 在主线程执行一次（Worker 跳过）
@@ -371,26 +350,9 @@ class Hypium {
             }
 
             // 阶段 6: 汇总并输出最终结果（worker 结果 + non-parallelizable 段结果）
-            const finalSummary = Hypium.aggregateParallelSummary(allResults);
-            // 合并 non-parallelizable 段主线程执行的结果
-            if (nonParallelizableDescs.length > 0) {
-                // 临时将 assignedSuites 设为 nonParallelizableDescs，让 getSummary 只统计 non-parallelizable suite
-                // 避免把主线程 rootSuite 中 worker 已执行的 spec（被标记为 skip）重复计入
-                const origAssigned = configService.assignedSuites;
-                const origExecuteMode = configService.executeMode;
-                configService.assignedSuites = nonParallelizableDescs;
-                configService.executeMode = 'worker';
-                const nonParallelizableSummary = suiteService.getSummary();
-                configService.assignedSuites = origAssigned;
-                configService.executeMode = origExecuteMode;
-                console.info(`${TAG}  hypiumParallelTest nonParallelizableSummary=${JSON.stringify(nonParallelizableSummary)}`);
-                finalSummary.total += nonParallelizableSummary.total;
-                finalSummary.failure += nonParallelizableSummary.failure;
-                finalSummary.error += nonParallelizableSummary.error;
-                finalSummary.pass += nonParallelizableSummary.pass;
-                finalSummary.ignore += nonParallelizableSummary.ignore;
-                finalSummary.duration += nonParallelizableSummary.duration;
-            }
+            const finalSummary = Hypium.aggregateFinalSummary(
+                allResults, nonParallelizableDescs, configService, suiteService
+            );
             console.info(`${TAG}  hypiumParallelTest finalSummary=${JSON.stringify(finalSummary)}`);
             let endTime = await SysTestKit.getRealTime();
             const taskConsuming = endTime - startTime;
@@ -412,6 +374,68 @@ class Hypium {
             console.error(`${TAG}, parallel test error: ${JSON.stringify(e)}`);
             abilityDelegator.finishTest('your test finished!!!', 0, () => { });
         }
+    }
+
+    /**
+     * 创建所有并行 Worker 的 Promise 列表（空批次 worker 空跑）
+     */
+    static createWorkerPromises(suiteBatches, workerNum, abilityDelegator, abilityDelegatorArguments, workerScriptUrl, suiteWorkerCount) {
+        const workerPromises = [];
+        for (let i = 0; i < workerNum; i++) {
+            const assignedSuites = suiteBatches[i];
+            if (assignedSuites.length === 0) {
+                workerPromises.push(Promise.resolve({
+                    currentThreadName: `worker_${i}`,
+                    summary: { total: 0, failure: 0, error: 0, pass: 0, ignore: 0, duration: 0 },
+                    reportBuffer: [],
+                    assignedSuites: []
+                }));
+            } else {
+                workerPromises.push(Hypium.createParallelWorkerPromise(
+                    i, assignedSuites, abilityDelegator, abilityDelegatorArguments, workerScriptUrl, suiteWorkerCount
+                ));
+            }
+        }
+        return workerPromises;
+    }
+
+    /**
+     * 从 Promise.allSettled 结果中收集 fulfilled 的 value
+     */
+    static collectFulfilledResults(results) {
+        const allResults = [];
+        for (const result of results) {
+            if (result.status === 'fulfilled') {
+                allResults.push(result.value);
+            } else {
+                console.error(`${TAG}, worker error: ${JSON.stringify(result.reason)}`);
+            }
+        }
+        return allResults;
+    }
+
+    /**
+     * 汇总最终结果（worker 结果 + non-parallelizable 段结果）
+     */
+    static aggregateFinalSummary(allResults, nonParallelizableDescs, configService, suiteService) {
+        const finalSummary = Hypium.aggregateParallelSummary(allResults);
+        if (nonParallelizableDescs.length > 0) {
+            const origAssigned = configService.assignedSuites;
+            const origExecuteMode = configService.executeMode;
+            configService.assignedSuites = nonParallelizableDescs;
+            configService.executeMode = 'worker';
+            const nonParallelizableSummary = suiteService.getSummary();
+            configService.assignedSuites = origAssigned;
+            configService.executeMode = origExecuteMode;
+            console.info(`${TAG}  hypiumParallelTest nonParallelizableSummary=${JSON.stringify(nonParallelizableSummary)}`);
+            finalSummary.total += nonParallelizableSummary.total;
+            finalSummary.failure += nonParallelizableSummary.failure;
+            finalSummary.error += nonParallelizableSummary.error;
+            finalSummary.pass += nonParallelizableSummary.pass;
+            finalSummary.ignore += nonParallelizableSummary.ignore;
+            finalSummary.duration += nonParallelizableSummary.duration;
+        }
+        return finalSummary;
     }
 
 
@@ -439,9 +463,9 @@ class Hypium {
             const workerName = `parallel_worker_${workerIdx}`;
             console.info(`${TAG}, createParallelWorkerPromise ${workerName}, assigned=${JSON.stringify(assignedSuites)}`);
             console.info(`${TAG}  createParallelWorkerPromise ${workerName}, assigned=${JSON.stringify(assignedSuites)}`);
-            console.info(`${TAG}, z  createParallelWorkerPromise bigin !!!!!!!   ` + workerScriptUrl)
+            console.info(`${TAG}, z  createParallelWorkerPromise bigin !!!!!!!   ` + workerScriptUrl);
             const workerInstance = new worker.ThreadWorker(workerScriptUrl, { name: workerName });
-            console.info(`${TAG}, createParallelWorkerPromise over!!!!!!!`)
+            console.info(`${TAG}, createParallelWorkerPromise over!!!!!!!`);
 
             workerInstance.onmessage = function (e) {
                 console.info(`${TAG}, receive data from ${workerName}: ${JSON.stringify(e.data)}`);
@@ -540,7 +564,7 @@ class Hypium {
         if (configService.timeout === undefined || configService.timeout === null) {
             configService.timeout = 5000;
         }
-        // 设置 worker 执行模式和分配的 suite 列表
+        // Directly read itWorkerBudget from raw parameters (bypasses KEYSET/translateParams
         configService.assignedSuites = assignedSuites;
         configService.executeMode = 'worker';
         // Propagate sub-Worker script URL for it-level concurrency
@@ -714,7 +738,9 @@ class Hypium {
             for (const itInfo of itItemList) {
                 const desc = itInfo.description || '';
                 const hashIdx = desc.indexOf('#');
-                if (hashIdx === -1) continue;
+                if (hashIdx === -1) {
+                    continue;
+                }
                 const suiteDesc = desc.substring(0, hashIdx);
                 const specDesc = desc.substring(hashIdx + 1);
                 const suiteItem = Hypium.findSuiteByDesc(rootSuite, suiteDesc);
@@ -775,13 +801,7 @@ class Hypium {
             for (const r of allResults) {
                 const assignedSuites = r.assignedSuites || [];
                 const dur = (r.summary && r.summary.duration) ? r.summary.duration : 0;
-                for (const suiteDesc of assignedSuites) {
-                    const suiteItem = Hypium.findSuiteByDesc(rootSuite, suiteDesc);
-                    if (suiteItem) {
-                        suiteItem.duration = (suiteItem.duration || 0) + dur;
-                        console.info(`${TAG}  applyDurationToSuites: suite "${suiteDesc}" duration += ${dur} → ${suiteItem.duration}`);
-                    }
-                }
+                Hypium.applyDurationToAssignedSuites(rootSuite, assignedSuites, dur, '');
             }
         } else if (elapsedDuration > 0) {
             // 父 Worker 仅分发，summary.duration=0，用主线程实测耗时按 assignedSuites 数量均摊
@@ -789,27 +809,38 @@ class Hypium {
             for (const r of allResults) {
                 totalAssigned += (r.assignedSuites || []).length;
             }
-            if (totalAssigned === 0) totalAssigned = 1;
+            if (totalAssigned === 0) {
+                totalAssigned = 1;
+            }
             for (const r of allResults) {
                 const assignedSuites = r.assignedSuites || [];
                 const share = Math.floor(elapsedDuration * assignedSuites.length / totalAssigned);
-                for (const suiteDesc of assignedSuites) {
-                    const suiteItem = Hypium.findSuiteByDesc(rootSuite, suiteDesc);
-                    if (suiteItem) {
-                        suiteItem.duration = (suiteItem.duration || 0) + share;
-                        console.info(`${TAG}  applyDurationToSuites: suite "${suiteDesc}" duration += ${share} (elapsed share) → ${suiteItem.duration}`);
-                    }
-                }
+                Hypium.applyDurationToAssignedSuites(rootSuite, assignedSuites, share, ' (elapsed share)');
+            }
+        }
+    }
+
+    // Apply duration to each assigned suite, logging the update.
+    static applyDurationToAssignedSuites(rootSuite, assignedSuites, duration, label) {
+        for (const suiteDesc of assignedSuites) {
+            const suiteItem = Hypium.findSuiteByDesc(rootSuite, suiteDesc);
+            if (suiteItem) {
+                suiteItem.duration = (suiteItem.duration || 0) + duration;
+                console.info(`${TAG}  applyDurationToSuites: suite "${suiteDesc}" duration += ${duration}${label} → ${suiteItem.duration}`);
             }
         }
     }
 
     static findSuiteByDesc(rootSuite, desc) {
-        if (rootSuite.description === desc) return rootSuite;
+        if (rootSuite.description === desc) {
+            return rootSuite;
+        }
         if (rootSuite.childSuites) {
             for (const child of rootSuite.childSuites) {
                 const found = Hypium.findSuiteByDesc(child, desc);
-                if (found) return found;
+                if (found) {
+                    return found;
+                }
             }
         }
         return null;

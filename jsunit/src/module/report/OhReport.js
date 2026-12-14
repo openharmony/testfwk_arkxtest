@@ -27,7 +27,7 @@ class OhReport {
     this.currentThreadName = 'mainThread';
     // Parallel worker buffering (merged from source)
     this.isParallelWorker = false;
-    this.reportBuffer = [];  // [{type, suiteDesc, specIndex, messages, result, duration, skipReason}, ...]
+    this.reportBuffer = []; // [{type, suiteDesc, specIndex, messages, result, duration, skipReason}, ...]
   }
 
   init(coreContext) {
@@ -44,7 +44,7 @@ class OhReport {
     this.isParallelWorker = enabled;
     if (enabled) {
         this.reportBuffer = [];
-        this.index = 0;  // reset sequence number
+        this.index = 0; // reset sequence number
         console.info(`${TAG}  OhReport.setParallelMode(true), reportBuffer initialized`);
     } else {
         console.info(`${TAG}  OhReport.setParallelMode(false)`);
