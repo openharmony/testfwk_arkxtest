@@ -2777,7 +2777,9 @@ hdc shell aa test -b com.example.myapplication -m entry_test \
 
 ### parallelizable 选项
 
-默认情况下，所有测试套和用例都是**非并发**的（`parallelizable` 默认为 `false`）。只有显式标记 `parallelizable: true` 的测试套和用例才会参与并发执行。这确保不传 options 时行为与历史版本完全一致。
+默认情况下，所有测试套和用例都是**可并发**的（`parallelizable` 默认为 `true`）。只有显式标记 `parallelizable: false` 的测试套和用例才会被排除出并发段，在并发段结束后串行执行。
+
+> **suite 级联强制**：当测试套标记 `parallelizable: false` 时，其内部**所有用例**都强制串行执行，无论用例自身的 `parallelizable` 值如何。
 
 #### describe 支持 parallelizable
 
@@ -2787,8 +2789,8 @@ hdc shell aa test -b com.example.myapplication -m entry_test \
 import { describe, it, expect } from '@ohos/hypium';
 
 export default function abilityTest() {
-  // 标记为可并发 —— 该测试套可与其他 parallelizable 测试套同时执行
-  describe('ConcurrentSuiteA', { parallelizable: true }, () => {
+  // 默认可并发（parallelizable: true）—— 不传 options 即可参与并发
+  describe('ConcurrentSuiteA', () => {
     it('test_a1', 0, async () => {
       // 测试逻辑
       expect(1).assertEqual(1);
@@ -2799,13 +2801,6 @@ export default function abilityTest() {
   describe('SerialSuiteB', { parallelizable: false }, () => {
     it('test_b1', 0, () => {
       expect(true).assertTrue();
-    });
-  });
-
-  // 不传 options —— 等同于 parallelizable: false（向后兼容）
-  describe('LegacySuiteC', () => {
-    it('test_c1', 0, () => {
-      expect(0).assertEqual(0);
     });
   });
 }
@@ -2821,22 +2816,22 @@ export default function abilityTest() {
 import { describe, it, expect } from '@ohos/hypium';
 
 export default function abilityTest() {
-  describe('ItLevelConcurrency', { parallelizable: true }, () => {
-    // 标记为可并发 —— 该用例可与同套件内其他 parallelizable 用例并发执行
+  describe('ItLevelConcurrency', () => {
+    // 默认可并发 —— 不传 options 即参与 it 级并发池
     it('concurrent_test_1', 0, async () => {
       await sleep(3000);
       expect(1).assertEqual(1);
-    }, { parallelizable: true });
+    });
 
     it('concurrent_test_2', 0, async () => {
       await sleep(3000);
       expect(2).assertEqual(2);
-    }, { parallelizable: true });
+    });
 
-    // 不传 options —— 在并发模式下属串行段，按顺序执行
+    // 标记为不可并发 —— 在并发段之后串行执行
     it('serial_test_3', 0, () => {
       expect(true).assertTrue();
-    });
+    }, { parallelizable: false });
   });
 }
 
@@ -2846,25 +2841,25 @@ function sleep(ms: number) {
 ```
 
 **用例分组规则**：在 `async` 和 `worker` 模式下，同一测试套内的用例分为两组：
+- **并发段**：`parallelizable` 的用例，通过并发池同时执行
 - **串行段**：非 `parallelizable` 的用例，按注册顺序依次执行
-- **并发段**：`parallelizable: true` 的用例，通过并发池同时执行
 
-串行段先执行完毕，再执行并发段。`serial` 模式下所有用例都在串行段执行，`parallelizable` 标记被忽略。
+并发段先执行完毕，再执行串行段。`serial` 模式下所有用例都在串行段执行，`parallelizable` 标记被忽略。
 
 ### 完整示例
 
 以下示例展示混合并发与串行的典型用法：
 
 ```typescript
-import { describe, beforeAll, afterAll, beforeEach, afterEach, it, expect } from '@ohos/hypium';
+import { describe, beforeAll, afterAll, it, expect } from '@ohos/hypium';
 
 function sleep(ms: number) {
   return new Promise<void>(resolve => setTimeout(resolve, ms));
 }
 
 export default function abilityTest() {
-  // ✅ 可并发：标记 parallelizable: true
-  describe('ActsAbilityTest1', { parallelizable: true }, () => {
+  // ✅ 默认可并发（不传 options 即 parallelizable: true）
+  describe('ActsAbilityTest1', () => {
     beforeAll(() => {
       console.info('ActsAbilityTest1 beforeAll');
     });
@@ -2872,33 +2867,34 @@ export default function abilityTest() {
       console.info('ActsAbilityTest1 afterAll');
     });
 
-    // 用例级并发：parallelizable: true
+    // 默认参与 it 级并发（不传 options）
     it('test_1001', 0, async () => {
       await sleep(3000);
       expect(1).assertEqual(1);
-    }, { parallelizable: true });
+    });
 
     it('test_1002', 0, async () => {
       await sleep(3000);
       expect(2).assertEqual(2);
-    }, { parallelizable: true });
+    });
   });
 
-  // ✅ 可并发：标记 parallelizable: true
-  describe('ActsAbilityTest2', { parallelizable: true }, () => {
+  // ✅ 默认可并发
+  describe('ActsAbilityTest2', () => {
     it('test_2001', 0, async () => {
       await sleep(3000);
       expect(true).assertTrue();
     });
 
+    // 标记为串行 —— 在 ActsAbilityTest2 的并发段之后执行
     it('test_2002', 0, async () => {
       await sleep(3000);
       expect(false).assertFalse();
-    });
+    }, { parallelizable: false });
   });
 
   // ❌ 不可并发：标记 parallelizable: false
-  // 在 async/worker 模式下，并发段结束后串行执行
+  // 整个测试套在并发段结束后串行执行，内部所有 it 强制串行
   describe('ActsAbilityTest3', { parallelizable: false }, () => {
     it('test_3001', 0, () => {
       expect(0).assertEqual(0);
@@ -2950,12 +2946,13 @@ hdc shell aa test -b com.example.myapplication -m entry_test \
 
 ### 注意事项
 
-1. **`parallelizable` 默认为 `false`**：不传 options 时所有测试套和用例均为串行，行为与历史版本一致。
+1. **`parallelizable` 默认为 `true`**：不传 options 时所有测试套和用例均参与并发执行。如需串行，显式标记 `parallelizable: false`。
 2. **`serial` 模式忽略 `parallelizable`**：无论是否标记 `parallelizable`，所有用例都按注册顺序串行执行。
 3. **状态隔离**：并发执行的用例之间不应共享可变状态。如需共享状态，请将相关用例放在同一个非 `parallelizable` 测试套中。
 4. **钩子函数**：`beforeEach`/`afterEach`/`beforeEachIt`/`afterEachIt` 在每个用例执行前后执行；`beforeAll`/`afterAll` 在测试套执行前后执行。并发模式下钩子的执行时机与用例的并发调度一致。
 5. **报告格式不变**：并发模式的测试报告格式与串行模式一致（`OHOS_REPORT_STATUS`、`OHOS_REPORT_RESULT` 等），仅执行顺序可能不同。
-6. **`worker` 模式需要 Worker 脚本**：工程中需包含 `entry/src/ohosTest/ets/worker/__parallelWorker.ets` 脚本文件（DevEco Studio 项目模板自动生成）。
+6. **`worker` 模式需要 Worker 脚本**：工程中需部署两个 ThreadWorker 脚本文件，详见 [WORKER_DEPLOY.md](./WORKER_DEPLOY.md)。
+
 ## Hypium开放能力隐私声明
 
 -  我们如何收集和使用您的个人信息

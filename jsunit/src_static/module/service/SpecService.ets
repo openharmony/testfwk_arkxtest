@@ -109,7 +109,7 @@ class SpecService {
         //   it(name, attr, fn, opt: ItOptions)                  -> new signature with parallelizable flag
         let timeout: number | undefined = undefined;
         let tag: string | undefined = undefined;
-        let isParallelizable: boolean = false;
+        let isParallelizable: boolean = true;
         if (typeof arg4 === 'number') {
           timeout = arg4 as number;
           tag = arg5;
@@ -117,7 +117,7 @@ class SpecService {
           const opt = arg4 as ItOptions;
           timeout = opt.timeout;
           tag = opt.tag;
-          isParallelizable = opt.parallelizable === true;
+          isParallelizable = opt.parallelizable !== false;
         }
         let isFilter = new NestFilter().filterNestName(
           sService.targetSuiteArray,

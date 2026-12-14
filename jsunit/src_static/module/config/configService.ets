@@ -53,6 +53,7 @@ class ConfigService {
   public parallelSuitesCount: number | null;  // async mode: number of concurrently running top-level describes
   public workerNum: number | null;  // worker mode: number of Worker threads
   public itWorkerScriptUrl: string | null;  // worker mode: sub-Worker script URL for it-level concurrency
+  public suiteWorkerCount: number | null;  // worker mode: actual number of concurrently-running suite-level Workers
   constructor(attr: ServiceAttrIF) {
     this.id = attr.id;
     this.random = false;
@@ -86,6 +87,7 @@ class ConfigService {
     this.parallelSuitesCount = null;
     this.workerNum = null;
     this.itWorkerScriptUrl = null;
+    this.suiteWorkerCount = null;
   }
 
   init(coreContext: Core): void {

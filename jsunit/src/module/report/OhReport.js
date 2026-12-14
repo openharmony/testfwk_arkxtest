@@ -59,26 +59,10 @@ class OhReport {
     if (this.abilityDelegatorArguments !== null) {
       this.taskDoneTime = new Date().getTime();
       const configService = this.coreContext.getDefaultService('config');
-      const suiteService = this.coreContext.getDefaultService('suite');
-      const specService = this.coreContext.getDefaultService('spec');
       if (configService['coverage'] === 'true') {
         await collectCoverageData();
       }
-      let message = '\n' + `${PrintTag.OHOS_REPORT_RESULT}: stream=Tests run: ` + summary.total + ', Failure: ' + summary.failure;
-      message += ', Error: ' + summary.error;
-      message += ', Pass: ' + summary.pass;
-      message += ', Ignore: ' + summary.ignore;
-      if (specService.skipSpecNum > 0) {
-        message += ', SkipSpec: ' + specService.skipSpecNum;
-      }
-      message += '\n' + `${PrintTag.OHOS_REPORT_CODE}: ` + (summary.failure > 0 ? -1 : 0) + '\n';
-      let isHasError = summary.failure > 0 || summary.error > 0;
-      let config = this.coreContext.getDefaultService('config');
-      if (config.isBreakOnError() && isHasError) {
-        // breakOnError mode description
-        message += '\n' + `${PrintTag.OHOS_REPORT_RESULT}: breakOnError model, Stopping whole test suite if one specific test case failed or error` + '\n';
-      }
-      message += `${PrintTag.OHOS_REPORT_STATUS}: taskconsuming=` + summary.duration + '\n';
+      let message = this.buildTaskDoneMessage(summary);
       console.info(`${message}`);
       if (this.isParallelWorker) {
         // Parallel worker mode: buffer summary message, don't print directly, wait for main thread to replay in order
@@ -96,20 +80,44 @@ class OhReport {
       this.delegator.finishTest('your test finished!!!', 0, () => { });
     } else {
       // Worker thread execution complete, send data to main thread.
-      let sendData = {
-        currentThreadName: this.currentThreadName,
-        summary: summary
-      };
-      if (this.isParallelWorker) {
-        sendData.reportBuffer = this.reportBuffer;
-        sendData.assignedSuites = this.coreContext.getDefaultService('config').assignedSuites || [];
-        console.info(`${TAG}  OhReport.taskDone WORKER → postMessage (parallel), bufferEntries=${this.reportBuffer.length}, assignedSuites=${JSON.stringify(sendData.assignedSuites)}`);
-      } else {
-        console.info(`${TAG}  OhReport.taskDone WORKER → postMessage (legacy)`);
-      }
-      console.info(`${TAG}, send data to mainThread, ${this.currentThreadName}, ${JSON.stringify(sendData)}`);
-      SysTestKit.workerPort.postMessage(sendData);
+      this.sendWorkerResults(summary);
     }
+  }
+
+  buildTaskDoneMessage(summary) {
+    const specService = this.coreContext.getDefaultService('spec');
+    let message = '\n' + `${PrintTag.OHOS_REPORT_RESULT}: stream=Tests run: ` + summary.total + ', Failure: ' + summary.failure;
+    message += ', Error: ' + summary.error;
+    message += ', Pass: ' + summary.pass;
+    message += ', Ignore: ' + summary.ignore;
+    if (specService.skipSpecNum > 0) {
+      message += ', SkipSpec: ' + specService.skipSpecNum;
+    }
+    message += '\n' + `${PrintTag.OHOS_REPORT_CODE}: ` + (summary.failure > 0 ? -1 : 0) + '\n';
+    let isHasError = summary.failure > 0 || summary.error > 0;
+    let config = this.coreContext.getDefaultService('config');
+    if (config.isBreakOnError() && isHasError) {
+      // breakOnError mode description
+      message += '\n' + `${PrintTag.OHOS_REPORT_RESULT}: breakOnError model, Stopping whole test suite if one specific test case failed or error` + '\n';
+    }
+    message += `${PrintTag.OHOS_REPORT_STATUS}: taskconsuming=` + summary.duration + '\n';
+    return message;
+  }
+
+  sendWorkerResults(summary) {
+    let sendData = {
+      currentThreadName: this.currentThreadName,
+      summary: summary
+    };
+    if (this.isParallelWorker) {
+      sendData.reportBuffer = this.reportBuffer;
+      sendData.assignedSuites = this.coreContext.getDefaultService('config').assignedSuites || [];
+      console.info(`${TAG}  OhReport.taskDone WORKER → postMessage (parallel), bufferEntries=${this.reportBuffer.length}, assignedSuites=${JSON.stringify(sendData.assignedSuites)}`);
+    } else {
+      console.info(`${TAG}  OhReport.taskDone WORKER → postMessage (legacy)`);
+    }
+    console.info(`${TAG}, send data to mainThread, ${this.currentThreadName}, ${JSON.stringify(sendData)}`);
+    SysTestKit.workerPort.postMessage(sendData);
   }
 
   incorrectFormat() {

@@ -314,6 +314,10 @@ class Hypium {
         await Hypium.runBeforeAllOnMainThread(suiteService, parallelSuiteDescs);
         let startTime = await SysTestKit.getRealTime();
         let workerPromises = [];
+        // 实际并发运行的 suite 级 Worker 数（非空批次数），传播给每个 Worker，
+        // Worker 内 runConcurrentSpecsViaWorker 用它把全局 maxConcurrency 预算均分，
+        // 否则每个 Worker 各自算出满额预算，it 级子 Worker 总数会超出 maxConcurrency。
+        const suiteWorkerCount = suiteBatches.filter(b => b.length > 0).length;
         for (let i = 0; i < workerNum; i++) {
             const assignedSuites = suiteBatches[i];
             if (assignedSuites.length === 0) {
@@ -325,7 +329,7 @@ class Hypium {
                     assignedSuites: []
                 }));
             } else {
-                workerPromises.push(Hypium.createParallelWorkerPromise(i, assignedSuites, abilityDelegator, abilityDelegatorArguments, workerScriptUrl));
+                workerPromises.push(Hypium.createParallelWorkerPromise(i, assignedSuites, abilityDelegator, abilityDelegatorArguments, workerScriptUrl, suiteWorkerCount));
             }
         }
         console.info(`${TAG}  hypiumParallelTest all ${workerNum} worker promises created`);
@@ -430,7 +434,7 @@ class Hypium {
      * 创建单个并行 Worker 的 Promise
      * Worker 脚本由用户提供，需 import testsuite 并调用 hypiumParallelWorkerTest
      */
-    static createParallelWorkerPromise(workerIdx, assignedSuites, abilityDelegator, abilityDelegatorArguments, workerScriptUrl) {
+    static createParallelWorkerPromise(workerIdx, assignedSuites, abilityDelegator, abilityDelegatorArguments, workerScriptUrl, suiteWorkerCount = 1) {
         return new Promise((resolve, reject) => {
             const workerName = `parallel_worker_${workerIdx}`;
             console.info(`${TAG}, createParallelWorkerPromise ${workerName}, assigned=${JSON.stringify(assignedSuites)}`);
@@ -460,11 +464,19 @@ class Hypium {
 
             // 向 Worker 发送初始化参数（只传可序列化的纯数据，不传 AbilityDelegator 等 native 对象）
             // Worker 端在顶层自行通过 abilityDelegatorRegistry.getAbilityDelegator() 获取 delegator
+            // 注入 '-s suiteWorkerCount'：Worker 端 hypiumParallelWorkerTest 通过 translateParams
+            //（KEYSET 含该 key）解析 parameters 落入 configService.suiteWorkerCount，
+            // 因此无需修改用户侧 __parallelWorker.ets。
+            const baseParams = (abilityDelegatorArguments && abilityDelegatorArguments.parameters) ? abilityDelegatorArguments.parameters : {};
+            const paramsWithCount = Object.assign({}, baseParams, { '-s suiteWorkerCount': String(suiteWorkerCount) });
+            const argsWithCount = abilityDelegatorArguments ?
+                Object.assign({}, abilityDelegatorArguments, { parameters: paramsWithCount }) : null;
             workerInstance.postMessage({
                 assignedSuites: assignedSuites,
-                abilityDelegatorArguments: abilityDelegatorArguments,
-                parameters: (abilityDelegatorArguments && abilityDelegatorArguments.parameters) ? abilityDelegatorArguments.parameters : {},
-                itWorkerScriptUrl: Hypium.__itWorkerScriptUrl || null
+                abilityDelegatorArguments: argsWithCount,
+                parameters: paramsWithCount,
+                itWorkerScriptUrl: Hypium.__itWorkerScriptUrl || null,
+                suiteWorkerCount: suiteWorkerCount
             });
             console.info(`${TAG}  createParallelWorkerPromise ${workerName} postMessage SENT`);
         });
@@ -492,7 +504,7 @@ class Hypium {
      *           e.data.assignedSuites);
      *   };
      */
-    static hypiumParallelWorkerTest(abilityDelegator, abilityDelegatorArguments, testsuite, workerPort, assignedSuites, itWorkerScriptUrl) {
+    static hypiumParallelWorkerTest(abilityDelegator, abilityDelegatorArguments, testsuite, workerPort, assignedSuites, itWorkerScriptUrl, suiteWorkerCount) {
         console.info(`${TAG}, hypiumParallelWorkerTest call, worker=${workerPort.name}, assigned=${JSON.stringify(assignedSuites)}`);
         console.info(`${TAG}  hypiumParallelWorkerTest ENTER, worker=${workerPort.name}, assigned=${JSON.stringify(assignedSuites)}`);
         SysTestKit.workerPort = workerPort;
@@ -534,6 +546,12 @@ class Hypium {
         // Propagate sub-Worker script URL for it-level concurrency
         configService.itWorkerScriptUrl = itWorkerScriptUrl || null;
         Hypium.__itWorkerScriptUrl = configService.itWorkerScriptUrl;
+        // 实际并发运行的 suite 级 Worker 数（主线程传播）。
+        // 优先使用 parameters 通道注入的值（'-s suiteWorkerCount' → translateParams → setConfig，
+        // 见 createParallelWorkerPromise），函数参数仅在未注入时兜底。
+        if (!configService.suiteWorkerCount) {
+            configService.suiteWorkerCount = suiteWorkerCount || 1;
+        }
         // OhReport 开启并行缓冲模式
         ohReport.setParallelMode(true);
         console.info(`${TAG}  hypiumParallelWorkerTest config set, executeMode=${configService.executeMode}, assignedSuites=${JSON.stringify(assignedSuites)}`);

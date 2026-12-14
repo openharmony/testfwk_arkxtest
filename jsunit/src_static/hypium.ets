@@ -83,51 +83,43 @@ export class Hypium {
     return tempRecord;
   }
 
-  static parseSuite(item: jsonx.JsonElement): DataDriverSuite {
-    let describe: string[] | undefined = []
-    if (item.tryGetElement("describe") !== undefined) {
-      const describeValue = item.getArray("describe")
-      for (const describeItem of describeValue) {
-        const describeName = describeItem.asString()
-        console.log("describeName" + describeName)
-        describe?.push(describeName)
-      }
-    } else {
-      describe = undefined
+  // Extracted from parseSuite: parses the "params" section.
+  private static parseSuiteParams(item: jsonx.JsonElement): Record<string, AnyType> | Record<string, AnyType>[] {
+    if (item.tryGetElement("params") === undefined) {
+      return {};
     }
+    const paramsElement = item.getElement("params");
+    const paramsValue = paramsElement.tryAsArray();
+    if (Array.isArray(paramsValue)) {
+      const paramsArray: Record<string, AnyType>[] = [];
+      for (const paramsItem of paramsValue as Array<jsonx.JsonElement>) {
+        paramsArray.push(Hypium.parseParams(paramsItem, Hypium.INITIAL_DEPTH));
+      }
+      return paramsArray;
+    }
+    return Hypium.parseParams(paramsElement, Hypium.INITIAL_DEPTH);
+  }
 
-    let params: Record<string, AnyType> = {};
-    let paramsArray: Record<string, AnyType>[] = []
-    if (item.tryGetElement("params") !== undefined) {
-      const paramsElement = item.getElement("params");
-      const paramsValue = paramsElement.tryAsArray();
-      if (Array.isArray(paramsValue)) {
-        const paramArray = paramsValue as Array<jsonx.JsonElement>
-        for (const paramsItem of paramArray) {
-          const tempRecord = Hypium.parseParams(paramsItem, Hypium.INITIAL_DEPTH)
-          paramsArray.push(tempRecord)
-        }
-      } else {
-        params = Hypium.parseParams(paramsElement, Hypium.INITIAL_DEPTH)
+  static parseSuite(item: jsonx.JsonElement): DataDriverSuite {
+    let describe: string[] | undefined = [];
+    if (item.tryGetElement("describe") !== undefined) {
+      for (const describeItem of item.getArray("describe")) {
+        describe?.push(describeItem.asString());
       }
-    } else {
-      params = {}
-    }
+    } else { describe = undefined; }
+
+    const params = Hypium.parseSuiteParams(item);
 
     let items: DataDriverSuite[] | undefined = [];
     if (item.tryGetElement("items") !== undefined) {
-      const itemsValue = item.getArray("items");
-      for (const childItem of itemsValue) {
-        const parsedChild = Hypium.parseSuite(childItem);
-        items?.push(parsedChild);
+      for (const childItem of item.getArray("items")) {
+        items?.push(Hypium.parseSuite(childItem));
       }
-    } else {
-      items = undefined;
-    }
+    } else { items = undefined; }
 
     let stress: Double | undefined = 1;
     if (item.tryGetElement("stress") !== undefined) {
-      stress = item.getElement("stress").asDouble()
+      stress = item.getElement("stress").asDouble();
     }
 
     let it: string | undefined = " ";
@@ -137,13 +129,7 @@ export class Hypium {
       it = undefined;
     }
 
-    return {
-      describe,
-      stress,
-      it,
-      params: paramsArray.length ? paramsArray : params,
-      items
-    }
+    return { describe, stress, it, params: params, items };
   }
 
   static setData(JsonData: string): void {
@@ -432,6 +418,12 @@ export class Hypium {
     }
     configService.workerNum = effectiveWorkerNum;
 
+    // suiteWorkerCount = actual number of concurrently-running suite-level EAWorkers.
+    // Passed to each Worker so runConcurrentSpecsViaEAWorker can compute the per-suite
+    // it-level sub-Worker budget as floor(maxConcurrency / suiteWorkerCount).
+    const suiteWorkerCount = effectiveWorkerNum;
+    console.info(`${TAG}, effectiveWorkerNum=${effectiveWorkerNum}, suiteWorkerCount=${suiteWorkerCount}`);
+
     // Spawn one EAWorker per non-empty batch.
     const wrappedPromises: Promise<WorkerResultIF | null>[] = new Array<Promise<WorkerResultIF | null>>();
     for (let i = 0; i < suiteBatches.length; i++) {
@@ -449,7 +441,7 @@ export class Hypium {
         } as WorkerResultIF;
         p = Promise.resolve(emptyResult).then((r: WorkerResultIF): WorkerResultIF | null => r);
       } else {
-        p = Hypium.createParallelEAWorkerPromise(i, testsuite, abilityDelegator, abilityDelegatorArguments, assigned, effectiveWorkerNum)
+        p = Hypium.createParallelEAWorkerPromise(i, testsuite, abilityDelegator, abilityDelegatorArguments, assigned, effectiveWorkerNum, suiteWorkerCount)
           .then((r: WorkerResultIF): WorkerResultIF | null => r)
           .catch((): WorkerResultIF | null => null);
       }
@@ -524,7 +516,8 @@ export class Hypium {
     abilityDelegator: abilityDelegatorRegistry.AbilityDelegator,
     abilityDelegatorArguments: abilityDelegatorRegistry.AbilityDelegatorArgs,
     assignedSuites: string[],
-    workerNum: number
+    workerNum: number,
+    suiteWorkerCount: number
   ): Promise<WorkerResultIF> {
     return new Promise<WorkerResultIF>((resolve: (value: WorkerResultIF) => void, reject: (reason: Error) => void) => {
       const eaWorker = new EAWorker(`parallel_${workerIdx}`);
@@ -548,7 +541,7 @@ export class Hypium {
         const wCore = new Core();
         wCore.msgHandle = msgHandler;
         Core.instance!.set(wCore);
-        Hypium.hypiumParallelWorkerTestEA(abilityDelegator, abilityDelegatorArguments, testsuite, assignedSuites, workerNum);
+        Hypium.hypiumParallelWorkerTestEA(abilityDelegator, abilityDelegatorArguments, testsuite, assignedSuites, workerNum, suiteWorkerCount);
       });
 
       eaWorker.setUncaughtExceptionHandler((e: Error) => {
@@ -573,7 +566,8 @@ export class Hypium {
     abilityDelegatorArguments: abilityDelegatorRegistry.AbilityDelegatorArgs,
     testsuite: () => void,
     assignedSuites: string[],
-    workerNum: number
+    workerNum: number,
+    suiteWorkerCount: number
   ): void {
     const core = Core.getInstance();
     const expectExtend = new ExpectExtend({ id: 'extend' });
@@ -608,6 +602,10 @@ export class Hypium {
       // workerNum = effective number of concurrently-running EAWorkers (passed in
       // from the main thread). itPoolSize = floor(maxConcurrency / workerNum).
       configService.workerNum = workerNum;
+      // Actual number of concurrently-running suite-level Workers (passed from main thread).
+      // runConcurrentSpecsViaEAWorker uses this to compute per-suite sub-Worker budget
+      // as floor(maxConcurrency / suiteWorkerCount).
+      configService.suiteWorkerCount = suiteWorkerCount;
       // maxConcurrency: prefer CLI value; leave null so runConcurrentSpecs
       // defaults to 8 (do NOT default to workerNum, which may be 1).
     }

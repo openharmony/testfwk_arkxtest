@@ -170,44 +170,9 @@ class ConfigService {
         this.basicParamValidCheck(params);
         this.filterParamValidCheck(params);
         try {
-            this.class = params.class;
-            this.notClass = params.notClass;
-            this.flag = params.flag || { flag: false };
-            this.suite = params.suite;
-            this.itName = params.itName;
-            this.filter = params.filter;
-            this.testType = params.testType;
-            this.level = params.level;
-            this.size = params.size;
-            this.timeout = params.timeout;
-            this.dryRun = params.dryRun;
-            this.breakOnError = params.breakOnError;
-            this.random = params.random === 'true' ? true : false;
-            this.stress = params.stress;
-            this.coverage = params.coverage;
-            this.skipMessage = params.skipMessage;
-            this.runSkipped = params.runSkipped;
-            if (params.snapshotWhenFail === 'true') {
-                this.enableFailureCapture = true;
-                console.info(`${TAG}Failure capture enabled by command line parameter`);
-            }
-            // Concurrent execution mode parameter parsing
-            // -s executeMode serial|worker|async
-            const executeModeParam = params.executeMode;
-            if (executeModeParam === 'worker') {
-                this.executeMode = 'worker';
-            } else if (executeModeParam === 'async') {
-                this.executeMode = 'async';
-            } else {
-                this.executeMode = 'serial';
-            }
-            // -s maxConcurrency N
-            if (params.maxConcurrency !== undefined && params.maxConcurrency !== '' && params.maxConcurrency !== null) {
-                const n = Number(params.maxConcurrency);
-                if (n > 0) {
-                    this.maxConcurrency = n;
-                }
-            }
+            this.assignBasicParams(params);
+            this.parseExecuteMode(params);
+            this.parseConcurrency(params);
             this.filterParam = {
                 testType: TESTTYPE,
                 level: LEVEL,
@@ -217,6 +182,62 @@ class ConfigService {
             this.setTestTag(params.tag);
         } catch (err) {
             console.info(`${TAG}setConfig error: ${err.message}`);
+        }
+    }
+
+    assignBasicParams(params) {
+        this.class = params.class;
+        this.notClass = params.notClass;
+        this.flag = params.flag || { flag: false };
+        this.suite = params.suite;
+        this.itName = params.itName;
+        this.filter = params.filter;
+        this.testType = params.testType;
+        this.level = params.level;
+        this.size = params.size;
+        this.timeout = params.timeout;
+        this.dryRun = params.dryRun;
+        this.breakOnError = params.breakOnError;
+        this.random = params.random === 'true' ? true : false;
+        this.stress = params.stress;
+        this.coverage = params.coverage;
+        this.skipMessage = params.skipMessage;
+        this.runSkipped = params.runSkipped;
+        if (params.snapshotWhenFail === 'true') {
+            this.enableFailureCapture = true;
+            console.info(`${TAG}Failure capture enabled by command line parameter`);
+        }
+    }
+
+    parseExecuteMode(params) {
+        // Concurrent execution mode parameter parsing
+        // -s executeMode serial|worker|async
+        const executeModeParam = params.executeMode;
+        if (executeModeParam === 'worker') {
+            this.executeMode = 'worker';
+        } else if (executeModeParam === 'async') {
+            this.executeMode = 'async';
+        } else {
+            this.executeMode = 'serial';
+        }
+    }
+
+    parseConcurrency(params) {
+        // -s maxConcurrency N
+        if (params.maxConcurrency !== undefined && params.maxConcurrency !== '' && params.maxConcurrency !== null) {
+            const n = Number(params.maxConcurrency);
+            if (n > 0) {
+                this.maxConcurrency = n;
+            }
+        }
+        // -s suiteWorkerCount N：由主线程注入 parameters 传播到 suite Worker
+        //（主线程实际并发运行的 suite 级 Worker 数），Worker 内
+        // runConcurrentSpecsViaWorker 用它把全局 maxConcurrency 预算均分。
+        if (params.suiteWorkerCount !== undefined && params.suiteWorkerCount !== '' && params.suiteWorkerCount !== null) {
+            const w = Number(params.suiteWorkerCount);
+            if (w > 0) {
+                this.suiteWorkerCount = w;
+            }
         }
     }
 

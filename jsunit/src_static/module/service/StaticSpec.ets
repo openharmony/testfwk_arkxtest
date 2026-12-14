@@ -51,7 +51,7 @@ class StaticSpec {
     this.isSkip = false;
     this.skipReason = '';
     this.expectMsg = '';
-    this.isParallelizable = attrs.isParallelizable === true;
+    this.isParallelizable = attrs.isParallelizable !== false;
     const fn = attrs.fn;
     if (fn) {
       this.fn = fn;
