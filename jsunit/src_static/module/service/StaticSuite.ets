@@ -593,7 +593,8 @@ class StaticSuite {
       }
     }
     const itWorkerBudget = this.computeItWorkerBudget(configService);
-    console.info(`${TAG} runConcurrentSpecsViaEAWorker: suite="${this.description}", concurrentSpecs=${concurrentSpecs.length}, itWorkerBudget=${itWorkerBudget}`);
+    console.info(`${TAG} runConcurrentSpecsViaEAWorker: suite="${this.description}", ` +
+      `concurrentSpecs=${concurrentSpecs.length}, itWorkerBudget=${itWorkerBudget}`);
 
     const testsuiteRef = SysTestKit.testsuiteRef;
     const delegatorRef = SysTestKit.delegator;

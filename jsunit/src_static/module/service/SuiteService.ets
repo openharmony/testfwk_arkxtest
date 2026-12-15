@@ -404,7 +404,8 @@ class SuiteService {
 
         // In worker mode with assignedSuites, only count suites assigned to this worker.
         let childrenSuite = rootSuite.childSuites as Array<StaticSuite>;
-        if (configS.executeMode === 'worker' && configS.assignedSuites !== null && (configS.assignedSuites as string[]).length > 0) {
+        if (configS.executeMode === 'worker' && configS.assignedSuites !== null &&
+          (configS.assignedSuites as string[]).length > 0) {
           const assigned = configS.assignedSuites as string[];
           childrenSuite = (rootSuite.childSuites as Array<StaticSuite>).filter((suite: StaticSuite) => {
             return assigned.indexOf(suite.description) !== -1;

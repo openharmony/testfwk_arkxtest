@@ -84,6 +84,7 @@ class OhReport {
     }
   }
 
+  // Builds the taskDone summary message string.
   buildTaskDoneMessage(summary) {
     const specService = this.coreContext.getDefaultService('spec');
     let message = '\n' + `${PrintTag.OHOS_REPORT_RESULT}: stream=Tests run: ` + summary.total + ', Failure: ' + summary.failure;
@@ -104,6 +105,7 @@ class OhReport {
     return message;
   }
 
+  // Sends buffered results to main thread via postMessage.
   sendWorkerResults(summary) {
     let sendData = {
       currentThreadName: this.currentThreadName,
@@ -222,6 +224,7 @@ class OhReport {
     }
   }
 
+  // Builds spec result message (stack, code, resultCode) from spec status.
   buildSpecResultMessage(spec) {
     let messageStack = '';
     let messageCode = '';
@@ -258,6 +261,7 @@ class OhReport {
       return { messageStack, messageCode, resultCode };
   }
 
+  // Appends hookError messages for a spec into a single string.
   appendHookErrors(spec) {
     let result = '';
     if (spec && spec.hookError && spec.hookError.length > 0) {

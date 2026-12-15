@@ -185,6 +185,7 @@ class ConfigService {
         }
     }
 
+    // Assigns basic params from config to fields.
     assignBasicParams(params) {
         this.class = params.class;
         this.notClass = params.notClass;
@@ -209,6 +210,7 @@ class ConfigService {
         }
     }
 
+    // Parses -s executeMode parameter.
     parseExecuteMode(params) {
         // Concurrent execution mode parameter parsing
         // -s executeMode serial|worker|async
@@ -222,6 +224,7 @@ class ConfigService {
         }
     }
 
+    // Parses -s maxConcurrency and -s suiteWorkerCount parameters.
     parseConcurrency(params) {
         // -s maxConcurrency N
         if (params.maxConcurrency !== undefined && params.maxConcurrency !== '' && params.maxConcurrency !== null) {

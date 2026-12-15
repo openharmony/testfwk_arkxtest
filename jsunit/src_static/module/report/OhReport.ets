@@ -87,7 +87,8 @@ class OhReport {
 
   // Extracted from taskDone: builds the summary message string.
   private buildTaskDoneMessage(summary: TestcaseSummaryIF): string {
-    let message = '\n' + `${PrintTag.OHOS_REPORT_RESULT}: stream=Tests run: ` + summary.total + ', Failure: ' + summary.failure;
+    let message = '\n' + `${PrintTag.OHOS_REPORT_RESULT}: stream=Tests run: ` +
+      summary.total + ', Failure: ' + summary.failure;
     message += ', Error: ' + summary.error + ', Pass: ' + summary.pass + ', Ignore: ' + summary.ignore;
     const core = this.coreContext;
     if (core) {
@@ -105,7 +106,8 @@ class OhReport {
       if (config !== null) {
         const cf = config as ConfigService;
         if (cf.isBreakOnError() && (summary.failure > 0 || summary.error > 0)) {
-          message += '\n' + `${PrintTag.OHOS_REPORT_RESULT}: breakOnError model, Stopping whole test suite if one specific test case failed or error\n`;
+          message += '\n' + `${PrintTag.OHOS_REPORT_RESULT}: breakOnError model, ` +
+            `Stopping whole test suite if one specific test case failed or error\n`;
         }
       }
     }
@@ -301,8 +303,11 @@ class OhReport {
       let errorMsg = errMsg ? errMsg.slice(0, maxLen.toInt()) : '';
       messageStack = `${PrintTag.OHOS_REPORT_STATUS}: stack=` + errorStack;
       messageCode += `${PrintTag.OHOS_REPORT_STATUS}: stream=`;
-      messageCode += spec.expectMsg !== '' ? `message: ${spec.expectMsg}, Error in ${spec.description}, ${errorMsg}` : `Error in ${spec.description}, ${errorMsg}`;
-      messageCode += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: test=` + spec.description + '\n' + `${PrintTag.OHOS_REPORT_STATUS_CODE}: -1\n`;
+      messageCode += spec.expectMsg !== '' ?
+        `message: ${spec.expectMsg}, Error in ${spec.description}, ${errorMsg}` :
+        `Error in ${spec.description}, ${errorMsg}`;
+      messageCode += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: test=` + spec.description +
+        '\n' + `${PrintTag.OHOS_REPORT_STATUS_CODE}: -1\n`;
     } else if (fail) {
       const fStack = fail.stack;
       let failStack = fStack ? fStack.slice(0, -1) : '';
@@ -310,14 +315,20 @@ class OhReport {
       let failMsg = fMsg ? fMsg.slice(0, maxLen.toInt()) : '';
       messageStack = `${PrintTag.OHOS_REPORT_STATUS}: stack=` + failStack;
       messageCode += `${PrintTag.OHOS_REPORT_STATUS}: stream=`;
-      messageCode += spec.expectMsg !== '' ? `message: ${spec.expectMsg}, Error in ${spec.description}, ${failMsg}` : `Error in ${spec.description}, ${failMsg}`;
-      messageCode += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: test=` + spec.description + '\n' + `${PrintTag.OHOS_REPORT_STATUS_CODE}: -2\n`;
+      messageCode += spec.expectMsg !== '' ?
+        `message: ${spec.expectMsg}, Error in ${spec.description}, ${failMsg}` :
+        `Error in ${spec.description}, ${failMsg}`;
+      messageCode += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: test=` + spec.description +
+        '\n' + `${PrintTag.OHOS_REPORT_STATUS_CODE}: -2\n`;
     } else if (isSkip) {
       messageStack = `${PrintTag.OHOS_REPORT_STATUS}: stream=`;
-      messageCode = `${PrintTag.OHOS_REPORT_STATUS}: test=` + spec.description + '\n' + `${PrintTag.OHOS_REPORT_STATUS_CODE}: -3\n` + `${PrintTag.OHOS_REPORT_STATUS}: skipReason=` + spec.skipReason + '\n';
+      messageCode = `${PrintTag.OHOS_REPORT_STATUS}: test=` + spec.description +
+        '\n' + `${PrintTag.OHOS_REPORT_STATUS_CODE}: -3\n` +
+        `${PrintTag.OHOS_REPORT_STATUS}: skipReason=` + spec.skipReason + '\n';
     } else {
       messageStack = `${PrintTag.OHOS_REPORT_STATUS}: stream=`;
-      messageCode = `${PrintTag.OHOS_REPORT_STATUS}: test=` + spec.description + '\n' + `${PrintTag.OHOS_REPORT_STATUS_CODE}: 0\n`;
+      messageCode = `${PrintTag.OHOS_REPORT_STATUS}: test=` + spec.description +
+        '\n' + `${PrintTag.OHOS_REPORT_STATUS_CODE}: 0\n`;
     }
     messageCode += `${PrintTag.OHOS_REPORT_STATUS}: consuming=` + spec.duration + '\n';
     for (const hookErr of spec.hookError) {
@@ -358,7 +369,12 @@ class OhReport {
     console.info(`\n${messageStack}`);
     console.info(`\n${messageCode}`);
     if (this.isParallelWorker) {
-      this.reportBuffer.push({ type: 'specDone', suiteDesc: suiteService.getCurrentRunningSuiteDesc(), messages: [message, messageStack, messageCode], resultCode: 0 });
+      this.reportBuffer.push({
+        type: 'specDone',
+        suiteDesc: suiteService.getCurrentRunningSuiteDesc(),
+        messages: [message, messageStack, messageCode],
+        resultCode: 0
+      });
     } else {
       await SysTestKit.print(message);
       await SysTestKit.print(messageStack);

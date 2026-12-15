@@ -207,6 +207,7 @@ class SuiteService {
         this.suiteSkipReason = null;
     }
 
+    // Parses describe options (parallelizable).
     parseDescribeOptions(optionsOrFunc, func) {
         // Parameter type detection: support both describe(desc, func) and describe(desc, options, func)
         let options = {};
@@ -221,6 +222,7 @@ class SuiteService {
         return { options, callback };
     }
 
+    // Applies parallelizable option to suite.
     applySuiteParallelizableOption(suite, options, desc) {
         // Parse options.parallelizable
         if (options.parallelizable === true) {
@@ -825,6 +827,7 @@ SuiteService.Suite = class {
         }
     }
 
+    // Runs hook chain for one serial spec.
     async runSerialSpecPhases(specItem, coreContext, specService) {
         try {
             // Re-bind currentRunningSpec before each phase that may invoke expect(),
@@ -846,6 +849,7 @@ SuiteService.Suite = class {
         }
     }
 
+    // Executes one serial spec with full lifecycle. Returns true if break-on-error.
     async runSerialSpecOnce(specItem, coreContext, specService, suiteService, isAsyncConcurrent) {
         specService.setCurrentRunningSpec(specItem);
         if (suiteService) {
@@ -881,6 +885,7 @@ SuiteService.Suite = class {
         return false;
     }
 
+    // Serial segment: execute non-parallelizable specs in order.
     async runSerialSpecSegment(serialSpecs, coreContext, specService, suiteService, isAsyncConcurrent) {
         // 2. Serial segment: execute all non-parallelizable specs in order
         for (let specItem of serialSpecs) {
@@ -940,6 +945,7 @@ SuiteService.Suite = class {
         await this.runSerialSpecSegment(serialSpecs, coreContext, specService, suiteService, isAsyncConcurrent);
     }
 
+    // Computes it-level pool size: floor(maxConcurrency / suiteLevelConcurrency).
     computeItPoolSize(configService) {
         // Nested concurrency control: suite-level × it-level ≤ maxConcurrency.
         // - async mode: suiteLevelConcurrency = parallelSuitesCount (number of
@@ -957,6 +963,7 @@ SuiteService.Suite = class {
         return { itPoolSize, suiteLevelConcurrency, globalMaxConcurrency };
     }
 
+    // Runs one concurrent spec with full hook chain.
     async runOneConcurrentSpec(specItem, idx, coreContext, specService) {
         console.info(`${TAG} runConcurrentSpecs: launch spec[${idx}] "${specItem.description}"`);
         // break-on-error mode: if case has problem, skip this spec
@@ -1003,6 +1010,7 @@ SuiteService.Suite = class {
         // another concurrent spec's expect() may still read it.
     }
 
+    // Launches one concurrent spec as Promise with settled flag.
     launchConcurrentSpec(specItem, idx, coreContext, specService) {
         console.info(`${TAG} runConcurrentSpecs: LAUNCH spec[${idx}] "${specItem.description}"`);
         const wrapped = this.runOneConcurrentSpec(specItem, idx, coreContext, specService)
@@ -1048,6 +1056,7 @@ SuiteService.Suite = class {
         console.info(`${TAG} runConcurrentSpecs: all ${total} concurrent specs done`);
     }
 
+    // Computes it-level sub-Worker budget from suiteWorkerCount.
     computeItWorkerBudget(configService) {
         const suiteLevelConcurrency = configService.workerNum || 1;
         const globalMaxConcurrency = configService.maxConcurrency || 8;
@@ -1076,6 +1085,7 @@ SuiteService.Suite = class {
         return { itWorkerBudget, suiteLevelConcurrency, globalMaxConcurrency, suiteWorkerCount };
     }
 
+    // Merges sub-Worker reportBuffer into parent's.
     async mergeSubWorkerReportBuffer(subReportBuffer, ohReport, idx, specItem) {
         if (ohReport.isParallelWorker) {
             // Parent is a Worker: buffer entries for main thread replay
@@ -1105,12 +1115,14 @@ SuiteService.Suite = class {
         return replayedCount;
     }
 
+    // Replays buffered messages by printing each via SysTestKit.
     async replayMessages(messages) {
         for (const msg of messages) {
             await SysTestKit.print(msg);
         }
     }
 
+    // Handles sub-Worker onmessage: updates spec results, merges reports.
     async handleWorkerOnmessage(e, specItem, idx, specService, ohReport) {
         console.info(`${TAG} runConcurrentSpecsViaWorker: spec[${idx}] "${specItem.description}" ONMESSAGE, summary=${JSON.stringify(e.data?.summary)}`);
         // Sub-Worker only runs this one spec. Derive spec status from summary:
@@ -1147,6 +1159,7 @@ SuiteService.Suite = class {
         }
     }
 
+    // Creates and runs a single sub-Worker for one spec.
     async runOneSpecViaWorker(specItem, idx, coreContext, specService, ohReport, itWorkerScriptUrl, abilityDelegatorArguments, suiteDesc) {
         console.info(`${TAG} runConcurrentSpecsViaWorker: launch spec[${idx}] "${specItem.description}" via sub-Worker`);
         const workerName = `parallel_it_worker_${idx}_${specItem.description}`;
@@ -1183,6 +1196,7 @@ SuiteService.Suite = class {
         });
     }
 
+    // Launches one spec via sub-Worker with settled flag.
     launchWorkerSpec(specItem, idx, coreContext, specService, ohReport, itWorkerScriptUrl, abilityDelegatorArguments, suiteDesc) {
         console.info(`${TAG} runConcurrentSpecsViaWorker: LAUNCH spec[${idx}] "${specItem.description}"`);
         const wrapped = this.runOneSpecViaWorker(specItem, idx, coreContext, specService, ohReport, itWorkerScriptUrl, abilityDelegatorArguments, suiteDesc)
@@ -1198,6 +1212,7 @@ SuiteService.Suite = class {
         return wrapped;
     }
 
+    // Promise.race pool scheduling for sub-Workers.
     async runWorkerSpecPool(concurrentSpecs, coreContext, specService, ohReport, itWorkerScriptUrl, abilityDelegatorArguments, suiteDesc, itWorkerBudget) {
         // Promise.race pool scheduling (same pattern as runConcurrentSpecs)
         let index = 0;
@@ -1284,6 +1299,7 @@ SuiteService.Suite = class {
         }
     }
 
+    // Runs beforeAll, specs, childSuites, afterAll.
     async runSuiteHooksAndBody(coreContext, suiteService, specService, isWorkerThread) {
         // beforeAll/afterAll 应在主线程执行一次，Worker 线程跳过（避免每个 Worker 重复执行）
         if (!isWorkerThread) {

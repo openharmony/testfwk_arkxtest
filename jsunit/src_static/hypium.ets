@@ -378,9 +378,11 @@ export class Hypium {
     }
     const suiteService = ss as SuiteService;
     const allSuiteDescs = suiteService.getAllTopLevelSuiteDescs();
-    const nonParallelizableDescs = suiteService.collectTopLevelNonParallelizableSuites(suiteService.rootSuite, configService);
+    const nonParallelizableDescs = suiteService.collectTopLevelNonParallelizableSuites(
+      suiteService.rootSuite, configService);
     const parallelSuiteDescs = allSuiteDescs.filter((desc: string) => nonParallelizableDescs.indexOf(desc) === -1);
-    console.info(`${TAG}, discovered ${allSuiteDescs.length} top-level suites, parallel=${parallelSuiteDescs.length}, nonParallelizable=${nonParallelizableDescs.length}`);
+    console.info(`${TAG}, discovered ${allSuiteDescs.length} top-level suites, ` +
+      `parallel=${parallelSuiteDescs.length}, nonParallelizable=${nonParallelizableDescs.length}`);
 
     if (allSuiteDescs.length === 0) {
       abilityDelegator.finishTest('your test finished!!!', 0, () => { });
