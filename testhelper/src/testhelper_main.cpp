@@ -23,7 +23,7 @@
 
 namespace OHOS::testhelper {
     // Constants
-    constexpr const char* VERSION = "1.1.0";
+    constexpr const char* VERSION = "1.1.1";
     constexpr const char* HELP_MSG = R"(
 Usage:
   testhelper <command> [options]
@@ -37,8 +37,8 @@ Commands:
   set-pastedata <text>     Set pasteboard text content
   clear-pastedata    Clear pasteboard content
   hide-keyboard      Hide input method keyboard
-  get-fontname <font-path> Get font name from font file (/data/local/* files only)
-  install-font <font-path>  Install font from font file (/data/local/* files only)
+  get-fontname <font-path> Get font name from font file (/data/local/tmp/ files only)
+  install-font <font-path>  Install font from font file (/data/local/tmp/ files only)
   uninstall-font <font-name>  Uninstall font by font name
   set-viewmode <dark|light>  Set view mode (dark or light)
   enable-location-mock     Enable location mock functionality
@@ -64,8 +64,8 @@ Commands:
         {"set-pastedata", std::make_tuple(3, 3, "testhelper set-pastedata <text>")},
         {"clear-pastedata", std::make_tuple(2, 2, "testhelper clear-pastedata")},
         {"hide-keyboard", std::make_tuple(2, 2, "testhelper hide-keyboard")},
-        {"get-fontname", std::make_tuple(3, 3, "testhelper get-fontname <font-path> (/data/local/* files only)")},
-        {"install-font", std::make_tuple(3, 3, "testhelper install-font <font-path> (/data/local/* files only)")},
+        {"get-fontname", std::make_tuple(3, 3, "testhelper get-fontname <font-path> (/data/local/tmp/ files only)")},
+        {"install-font", std::make_tuple(3, 3, "testhelper install-font <font-path> (/data/local/tmp/ files only)")},
         {"uninstall-font", std::make_tuple(3, 3, "testhelper uninstall-font <font-name>")},
         {"set-viewmode", std::make_tuple(3, 3, "testhelper set-viewmode <dark|light>")},
         {"enable-location-mock", std::make_tuple(2, 2, "testhelper enable-location-mock")},

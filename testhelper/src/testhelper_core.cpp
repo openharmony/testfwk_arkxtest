@@ -517,7 +517,7 @@ namespace OHOS::testhelper {
             return false;
         }
         if (timeInterval > MAX_TIME_INTERVAL) {
-            PrintToConsole("Error: The parameter validation has failed. timeInterval must be less than 3600.");
+            PrintToConsole("Error: The parameter validation has failed. timeInterval must not exceed 3600.");
             LOG_E("Time interval too large: %{public}d", timeInterval);
             return false;
         }
@@ -583,7 +583,7 @@ namespace OHOS::testhelper {
         }
         if (locations.size() > MAX_MOCK_LOCATIONS) {
             PrintToConsole(
-                "Error: The parameter validation in gpx file has failed. locations size must be less than 1000.");
+                "Error: The parameter validation in gpx file has failed. locations size must not exceed 1000.");
             LOG_E("Too many locations: %{public}zu", locations.size());
             xmlCleanupParser();
             return EXIT_FAILURE;

@@ -102,7 +102,7 @@ namespace OHOS::uitest {
     "  scrollBackward -w <windowId> -a <accessibilityId> [-d <displayId>]          scroll backward on the target\n"
     "--version                                                                        print current tool version\n";
 
-    const std::string VERSION = "7.1.0.3";
+    const std::string VERSION = "7.1.0.4";
     struct option g_longoptions[] = {
         {nullptr, required_argument, nullptr, 'p'},
         {nullptr, required_argument, nullptr, 'd'},
@@ -259,6 +259,10 @@ namespace OHOS::uitest {
                 case 'c':
                     if (optarg == nullptr) {
                         params.insert(pair<char, string>(opt, "true"));
+                    } else if (opt == 'c' && strcmp(optarg, "true") && strcmp(optarg, "false")) {
+                        PrintToConsole("Invalid params");
+                        PrintToConsole(usage);
+                        return EXIT_FAILURE;
                     } else {
                         params.insert(pair<char, string>(opt, optarg));
                     }
