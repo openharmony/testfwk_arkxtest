@@ -55,7 +55,7 @@ import { describe, it, expect } from '@ohos/hypium';
 | 5    | Mock能力 | 支持函数级Mock能力，对定义的函数进行Mock后修改函数的行为，使其返回指定的值或者执行某种动作。 |
 | 6    | 数据驱动 | 提供数据驱动能力，支持复用同一个测试脚本，使用不同输入数据驱动执行。                |
 | 7    | 专项能力 | 支持筛选测试套/测试用例；支持配置跳过指定测试套/测试用例；支持配置超时时间；提供随机执行、压力测试、遇错即停等测试模式。     |
-| 8    | 并发测试 | 支持三种执行模式（serial/async/worker），通过 `parallelizable` 标记可并发的测试套和用例，利用 Promise 并发池或 Worker 线程加速测试执行。 |
+| 8    | 并发测试 | 支持两种执行模式（serial/parallel），通过 `parallelizable` 标记可并发的测试套和用例，利用 Worker 线程池和 Promise 并发池加速测试执行。 |
 
 ## 接口
 ### describe
