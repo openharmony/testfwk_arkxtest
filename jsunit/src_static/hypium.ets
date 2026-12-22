@@ -15,6 +15,7 @@
  */
 
 import abilityDelegatorRegistry from '@ohos.app.ability.abilityDelegatorRegistry';
+import fs from '@ohos.file.fs';
 
 import { Core } from './core';
 import { TAG, PrintTag } from './Constant';
@@ -294,7 +295,8 @@ export class Hypium {
     const wnRaw = configService.parallel.workerNum;
     const wn: number = wnRaw !== null ? wnRaw : 8;
     console.info(`${TAG} workerNum=${wn}`);
-    // maxConcurrency: independent CLI param (-s maxConcurrency N), default 5. Controls Promise pool size (it-level only).
+    // maxConcurrency: CLI param (-s maxConcurrency N), default 5.
+    // Controls Promise pool size (it-level only).
     if (configService.parallel.maxConcurrency === null) {
       configService.parallel.maxConcurrency = 5;
     }
@@ -376,6 +378,7 @@ export class Hypium {
   private static preemptTestsuite: (() => void) | null = null;
   private static preemptDelegator: abilityDelegatorRegistry.AbilityDelegator | null = null;
   private static preemptArgs: abilityDelegatorRegistry.AbilityDelegatorArgs | null = null;
+  private static preemptWorkerDone: boolean[] = [];
 
   static async runPreemptiveWorkers(
     suiteDescs: string[], workerNum: number, testsuite: () => void,
@@ -389,6 +392,11 @@ export class Hypium {
     Hypium.preemptTestsuite = testsuite;
     Hypium.preemptDelegator = abilityDelegator;
     Hypium.preemptArgs = abilityDelegatorArguments;
+    const actual: number = Math.min(workerNum, suiteDescs.length);
+    Hypium.preemptWorkerDone = [];
+    for (let i = 0; i < actual; i++) {
+      Hypium.preemptWorkerDone.push(false);
+    }
     return new Promise<void>((resolve: (v: void | PromiseLike<void>) => void) => {
       Hypium.preemptOnComplete = () => {
         resolve(undefined);
@@ -402,11 +410,22 @@ export class Hypium {
       const desc = Hypium.preemptQueue.shift() as string;
       Hypium.preemptLaunchSuite(eaWorker, workerIdx, desc);
     } else {
+      Hypium.markWorkerDone(workerIdx);
+      try { eaWorker.quit(); } catch (e) { }
+    }
+  }
+
+  // Idempotent: marks a worker as done and decrements preemptActive.
+  // Prevents double-decrement when both cb and exception handler fire.
+  private static markWorkerDone(workerIdx: number): void {
+    const idx: int = workerIdx.toInt();
+    if (Hypium.preemptWorkerDone[idx] !== true) {
+      Hypium.preemptWorkerDone[idx] = true;
       Hypium.preemptActive--;
+      console.info(`${TAG} preemptActive=${Hypium.preemptActive} (worker ${workerIdx} done)`);
       if (Hypium.preemptActive === 0) {
         Hypium.preemptOnComplete();
       }
-      try { eaWorker.quit(); } catch (e) { }
     }
   }
 
@@ -438,10 +457,7 @@ export class Hypium {
       Hypium.preemptActive++;
       eaWorker.setUncaughtExceptionHandler((e: Error) => {
         hilog.error(domain, tag, 'EAWorker crash: ' + e.message);
-        Hypium.preemptActive--;
-        if (Hypium.preemptActive === 0) {
-          Hypium.preemptOnComplete();
-        }
+        Hypium.markWorkerDone(i);
       });
       Hypium.preemptTryAssignNext(eaWorker, i);
     }
@@ -603,7 +619,13 @@ export class Hypium {
   // Sum all worker summaries into one.
   static aggregateParallelSummary(allResults: WorkerResultIF[]): TestcaseSummaryIF {
     const summary: TestcaseSummaryIF = {
-      total: 0, failure: 0, error: 0, pass: 0, ignore: 0, duration: 0, itItemList: []
+      total: 0,
+      failure: 0,
+      error: 0,
+      pass: 0,
+      ignore: 0,
+      duration: 0,
+      itItemList: []
     };
     for (const result of allResults) {
       const s = result.summary;
@@ -673,10 +695,15 @@ export class Hypium {
       workerPromiseArray.push(wp);
     }
     const ret: TestcaseRet = {
-      total: 0, failure: 0, error: 0, pass: 0, ignore: 0, duration: 0
+      total: 0,
+      failure: 0,
+      error: 0,
+      pass: 0,
+      ignore: 0,
+      duration: 0
     };
     try {
-      const items: Array<TestcaseSummaryIF> =
+      const items: TestcaseSummaryIF[] =
         await Promise.all(workerPromiseArray);
       Hypium.processWorkerResults(
         abilityDelegator, ret, items, startTime
@@ -694,13 +721,18 @@ export class Hypium {
   static processWorkerResults(
     abilityDelegator: abilityDelegatorRegistry.AbilityDelegator,
     ret: TestcaseRet,
-    items: Array<TestcaseSummaryIF>,
+    items: TestcaseSummaryIF[],
     startTime: number
   ): void {
     const allItemList: ItItemIF[] = [];
     Hypium.handleWorkerTestResult(ret, allItemList, items);
     const retResult: TestcaseRet = {
-      total: 0, failure: 0, error: 0, pass: 0, ignore: 0, duration: 0
+      total: 0,
+      failure: 0,
+      error: 0,
+      pass: 0,
+      ignore: 0,
+      duration: 0
     };
     Hypium.configWorkerItTestResult(retResult, allItemList);
     Hypium.printWorkerTestResult(abilityDelegator, allItemList);
@@ -770,8 +802,8 @@ export class Hypium {
   }
 
   static handleWorkerTestResult(
-    ret: TestcaseRet, allItemList: Array<ItItemIF>,
-    items: Array<TestcaseSummaryIF>
+    ret: TestcaseRet, allItemList: ItItemIF[],
+    items: TestcaseSummaryIF[]
   ): void {
     for (const item of items) {
       ret.total += item.total;
@@ -785,7 +817,7 @@ export class Hypium {
   }
 
   static handleItResult(
-    allItemList: Array<ItItemIF>, itItemList: Array<ItItemIF>
+    allItemList: ItItemIF[], itItemList: ItItemIF[]
   ): void {
     for (const itItem of itItemList) {
       const description = itItem.description;
@@ -811,7 +843,7 @@ export class Hypium {
   }
 
   static configWorkerItTestResult(
-    retResult: TestcaseRet, allItemList: Array<ItItemIF>
+    retResult: TestcaseRet, allItemList: ItItemIF[]
   ): void {
     for (const item of allItemList) {
       const description = item.description;
@@ -832,7 +864,7 @@ export class Hypium {
 
   static printWorkerTestResult(
     abilityDelegator: abilityDelegatorRegistry.AbilityDelegator,
-    allItemList: Array<ItItemIF>
+    allItemList: ItItemIF[]
   ): void {
     let index = 1;
     for (const itemValue of allItemList) {

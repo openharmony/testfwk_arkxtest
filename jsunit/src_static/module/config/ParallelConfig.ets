@@ -16,10 +16,10 @@
 
 // Parallel execution configuration, separated from ConfigService for single responsibility.
 export class ParallelConfig {
-  public executeMode: string = 'serial';  // 'serial' | 'parallel'
-  public maxConcurrency: number | null = null;  // It-level Promise pool size; null = use default 5
-  public workerNum: number | null = null;  // Suite-level Worker thread count; null = use default 8
-  public assignedSuites: string[] | null = null;  // Suites assigned to current worker
+  public executeMode: string = 'serial'; // 'serial' | 'parallel'
+  public maxConcurrency: number | null = null; // It-level Promise pool size; null = use default 5
+  public workerNum: number | null = null; // Suite-level Worker thread count; null = use default 8
+  public assignedSuites: string[] | null = null; // Suites assigned to current worker
 
   setExecuteMode(param: string): void {
     if (param === 'parallel') {

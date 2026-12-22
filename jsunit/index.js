@@ -23,6 +23,7 @@ import { describe, beforeAll, beforeEach, afterEach, beforeEachIt, afterEachIt, 
 import { MockKit, when } from './src/module/mock/MockKit';
 import ArgumentMatchers from './src/module/mock/ArgumentMatchers';
 import worker from '@ohos.worker';
+import fs from '@ohos.file.fs';
 import { SkipError } from './src/service';
 
 class Hypium {
@@ -204,6 +205,7 @@ class Hypium {
     static preemptWorkerScriptUrl = null;
     static preemptDelegator = null;
     static preemptArgs = null;
+    static preemptWorkerDoneFlags = [];
 
     static async runPreemptiveWorkers(
         suiteDescs, workerNum, testsuite,
@@ -215,9 +217,10 @@ class Hypium {
         Hypium.preemptWorkerScriptUrl = workerScriptUrl;
         Hypium.preemptDelegator = abilityDelegator;
         Hypium.preemptArgs = abilityDelegatorArguments;
+        const actual = Math.min(workerNum, suiteDescs.length);
+        Hypium.preemptWorkerDoneFlags = new Array(actual).fill(false);
         return new Promise((resolve) => {
             Hypium.preemptResolve = resolve;
-            const actual = Math.min(workerNum, suiteDescs.length);
             for (let i = 0; i < actual; i++) {
                 Hypium.spawnPreemptiveWorker(i);
             }
@@ -238,13 +241,13 @@ class Hypium {
                 Hypium.assignSuiteToWorker(workerInstance, workerName, nextDesc);
             } else {
                 workerInstance.terminate();
-                Hypium.preemptWorkerDone();
+                Hypium.markWorkerDone(workerIdx);
             }
         };
         workerInstance.onerror = function (e) {
             console.error(`${TAG}, Worker ${workerName} crash: ${JSON.stringify(e)}`);
             workerInstance.terminate();
-            Hypium.preemptWorkerDone();
+            Hypium.markWorkerDone(workerIdx);
         };
         const firstDesc = Hypium.preemptQueue.shift();
         Hypium.assignSuiteToWorker(workerInstance, workerName, firstDesc);
@@ -260,12 +263,16 @@ class Hypium {
         });
     }
 
-    static preemptWorkerDone() {
-        Hypium.preemptActive--;
-        if (Hypium.preemptActive <= 0 && Hypium.preemptResolve) {
-            const resolve = Hypium.preemptResolve;
-            Hypium.preemptResolve = null;
-            resolve();
+    static markWorkerDone(workerIdx) {
+        if (Hypium.preemptWorkerDoneFlags[workerIdx] !== true) {
+            Hypium.preemptWorkerDoneFlags[workerIdx] = true;
+            Hypium.preemptActive--;
+            console.info(`${TAG} preemptActive=${Hypium.preemptActive} (worker ${workerIdx} done)`);
+            if (Hypium.preemptActive <= 0 && Hypium.preemptResolve) {
+                const resolve = Hypium.preemptResolve;
+                Hypium.preemptResolve = null;
+                resolve();
+            }
         }
     }
 

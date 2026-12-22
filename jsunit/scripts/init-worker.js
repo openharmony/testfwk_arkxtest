@@ -1,14 +1,16 @@
-#!/usr/bin/env node
-/**
- * Hypium Worker Script Generator
+/*
+ * Copyright (c) 2021-2024 Huawei Device Co., Ltd.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * Usage:
- *   node node_modules/@ohos/hypium/scripts/init-worker.js [--project <path>]
+ *     http://www.apache.org/licenses/LICENSE-2.0
  *
- * Generates __parallelWorker.ets in the ohosTest worker directory
- * and registers it in build-profile.json5.
- *
- * This script is idempotent — running it multiple times is safe.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 const fs = require('fs');
@@ -128,12 +130,53 @@ function generateWorkerScript(workerDir, testListPath) {
 }
 
 /**
- * Register the Worker script in build-profile.json5.
- * Targets entry/build-profile.json5 (the module-level profile where
- * ohosTest target's buildOption.sourceOption.workers should be registered).
+ * Try each regex pattern to inject worker registration into build-profile content.
+ * Returns modified content string, or null if no pattern matched.
+ */
+function tryRegisterPattern(content, workerScriptRelativePath) {
+  // Case 1: ohosTest target has existing buildOption with content
+  const ohosTestPattern = /("name"\s*:\s*"ohosTest"[\s\S]*?"buildOption"\s*:\s*\{)/;
+  if (ohosTestPattern.test(content)) {
+    return content.replace(
+      ohosTestPattern,
+      `$1\n          "sourceOption": {\n            "workers": [\n              "${workerScriptRelativePath}"\n            ]\n          },`
+    );
+  }
+
+  // Case 2: ohosTest target has empty buildOption: "buildOption": {}
+  const emptyBuildOptionPattern = /("name"\s*:\s*"ohosTest"[\s\S]*?"buildOption"\s*:\s*\{\s*)\}/;
+  if (emptyBuildOptionPattern.test(content)) {
+    return content.replace(
+      emptyBuildOptionPattern,
+      `$1\n          "sourceOption": {\n            "workers": [\n              "${workerScriptRelativePath}"\n            ]\n          }\n        }`
+    );
+  }
+
+  // Case 3: ohosTest target has config but no buildOption
+  const configNoBuildOption = /("name"\s*:\s*"ohosTest",\s*"config"\s*:\s*\{)/;
+  if (configNoBuildOption.test(content)) {
+    return content.replace(
+      configNoBuildOption,
+      `$1\n        "buildOption": {\n          "sourceOption": {\n            "workers": [\n              "${workerScriptRelativePath}"\n            ]\n          }\n        }`
+    );
+  }
+
+  // Case 4: ohosTest target has no config at all — just "name": "ohosTest"
+  const noConfigPattern = /(\{\s*"name"\s*:\s*"ohosTest"\s*,?\s*)\}/;
+  if (noConfigPattern.test(content)) {
+    return content.replace(
+      noConfigPattern,
+      `$1\n      "config": {\n        "buildOption": {\n          "sourceOption": {\n            "workers": [\n              "${workerScriptRelativePath}"\n            ]\n          }\n        }\n      }\n    }`
+    );
+  }
+
+  return null;
+}
+
+/**
+ * Register the Worker script in entry/build-profile.json5.
  */
 function registerInBuildProfile(projectRoot, workerScriptRelativePath) {
-  // entry/build-profile.json5 is the correct location for ohosTest worker registration
   const profilePath = path.join(projectRoot, 'entry', 'build-profile.json5');
   if (!fs.existsSync(profilePath)) {
     console.error(`Error: ${profilePath} not found.`);
@@ -142,71 +185,20 @@ function registerInBuildProfile(projectRoot, workerScriptRelativePath) {
 
   let content = fs.readFileSync(profilePath, 'utf8');
 
-  // Check if already registered
   if (content.includes(WORKER_FILENAME)) {
     console.log(`Worker already registered in: ${profilePath}`);
     return;
   }
 
-  // The ohosTest target has a buildOption that may be empty or have other fields.
-  // We need to add sourceOption.workers inside the ohosTest target's buildOption.
-  // Pattern: "ohosTest", "config": { "buildOption": { ... } }
-  
-  // The ohosTest target may have: no config, empty config, empty buildOption, or existing buildOption.
-  // We need to add sourceOption.workers inside the ohosTest target's buildOption.
-
-  // Case 1: ohosTest target has existing buildOption with content
-  const ohosTestPattern = /("name"\s*:\s*"ohosTest"[\s\S]*?"buildOption"\s*:\s*\{)/;
-  if (ohosTestPattern.test(content)) {
-    content = content.replace(
-      ohosTestPattern,
-      `$1\n          "sourceOption": {\n            "workers": [\n              "${workerScriptRelativePath}"\n            ]\n          },`
-    );
-    fs.writeFileSync(profilePath, content, 'utf8');
-    console.log(`Registered worker in: ${profilePath}`);
-    return;
+  const updated = tryRegisterPattern(content, workerScriptRelativePath);
+  if (updated === null) {
+    console.error(`Error: Could not find ohosTest target in ${profilePath}.`);
+    console.error('Expected a target with "name": "ohosTest" in the targets array.');
+    process.exit(1);
   }
 
-  // Case 2: ohosTest target has empty buildOption: "buildOption": {}
-  const emptyBuildOptionPattern = /("name"\s*:\s*"ohosTest"[\s\S]*?"buildOption"\s*:\s*\{\s*)\}/;
-  if (emptyBuildOptionPattern.test(content)) {
-    content = content.replace(
-      emptyBuildOptionPattern,
-      `$1\n          "sourceOption": {\n            "workers": [\n              "${workerScriptRelativePath}"\n            ]\n          }\n        }`
-    );
-    fs.writeFileSync(profilePath, content, 'utf8');
-    console.log(`Registered worker in: ${profilePath}`);
-    return;
-  }
-
-  // Case 3: ohosTest target has config but no buildOption
-  const configNoBuildOption = /("name"\s*:\s*"ohosTest",\s*"config"\s*:\s*\{)/;
-  if (configNoBuildOption.test(content)) {
-    content = content.replace(
-      configNoBuildOption,
-      `$1\n        "buildOption": {\n          "sourceOption": {\n            "workers": [\n              "${workerScriptRelativePath}"\n            ]\n          }\n        }`
-    );
-    fs.writeFileSync(profilePath, content, 'utf8');
-    console.log(`Registered worker in: ${profilePath}`);
-    return;
-  }
-
-  // Case 4: ohosTest target has no config at all — just "name": "ohosTest"
-  // Match: { "name": "ohosTest" } or { "name": "ohosTest", }
-  const noConfigPattern = /(\{\s*"name"\s*:\s*"ohosTest"\s*,?\s*)\}/;
-  if (noConfigPattern.test(content)) {
-    content = content.replace(
-      noConfigPattern,
-      `$1\n      "config": {\n        "buildOption": {\n          "sourceOption": {\n            "workers": [\n              "${workerScriptRelativePath}"\n            ]\n          }\n        }\n      }\n    }`
-    );
-    fs.writeFileSync(profilePath, content, 'utf8');
-    console.log(`Registered worker in: ${profilePath}`);
-    return;
-  }
-
-  console.error(`Error: Could not find ohosTest target in ${profilePath}.`);
-  console.error('Expected a target with "name": "ohosTest" in the targets array.');
-  process.exit(1);
+  fs.writeFileSync(profilePath, updated, 'utf8');
+  console.log(`Registered worker in: ${profilePath}`);
 }
 
 // --- Main ---

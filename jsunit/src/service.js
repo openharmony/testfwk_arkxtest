@@ -880,8 +880,8 @@ SuiteService.Suite = class {
 
     async asyncRunSpecs(coreContext) {
         const configService = coreContext.getDefaultService('config');
-        // it-level concurrency is enabled in both 'async' and 'worker' modes.
-        // In 'worker' mode, the it-level pool runs inside each Worker thread
+        // it-level concurrency is enabled in 'parallel' mode (Promise pool).
+        // In 'serial' mode, all specs run serially regardless of isParallelizable flag.
         const enableItConcurrency = (configService.parallel.executeMode === 'parallel');
 
         // Group specs: concurrent (parallelizable suite + parallelizable spec) vs serial.
@@ -988,7 +988,7 @@ SuiteService.Suite = class {
     }
 
     // It-level concurrency pool: executes concurrent specs via a Promise.race pool
-    // with size = floor(maxConcurrency / suiteLevelConcurrency). Each spec runs the
+    // with size = maxConcurrency (default 5). Each spec runs the
     // FULL hook chain (beforeItSpecified → beforeEachIt → beforeEach → fn → afterEach
     // → afterEachIt → afterItSpecified), identical to serial execution. currentRunningSpec
     // is re-bound before each await boundary to mitigate cross-spec misattribution.
