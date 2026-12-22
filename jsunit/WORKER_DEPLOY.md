@@ -9,14 +9,14 @@
 使用内置 CLI 工具自动生成 Worker 脚本并注册到 `build-profile.json5`：
 
 ```bash
-# 在工程根目录执行（将 @ohos+hypium@1.0.31 替换为你实际安装的版本号）
+# 在工程根目录执行（将 @ohos+hypium@1.0.31 替换为实际安装的版本号）
 node oh_modules/.ohpm/@ohos+hypium@1.0.31/oh_modules/@ohos/hypium/scripts/init-worker.js
 
 # 或指定工程路径
 node oh_modules/.ohpm/@ohos+hypium@1.0.31/oh_modules/@ohos/hypium/scripts/init-worker.js --project /path/to/project
 ```
 
-> **版本号说明**：将命令中的 `@ohos+hypium@1.0.31` 替换为你实际安装的 hypium 版本号（从 1.0.31 起支持此功能）。可通过 `ls oh_modules/.ohpm/` 查看实际版本。
+> **版本号说明**：将命令中的 `@ohos+hypium@1.0.31` 替换为实际安装的 hypium 版本号（从 1.0.31 起支持此功能）。可通过 `ls oh_modules/.ohpm/` 查看实际版本。
 
 CLI 会自动：
 1. 查找 `ohosTest` 目录
