@@ -82,11 +82,11 @@ namespace OHOS::uitest {
             }
             auto childData = json();
             DFSMarshalWidget(allWidget, childWidIndex, childData, cache);
-            childrenData.emplace_back(childData);
+            childrenData.emplace_back(move(childData));
             ++childVisit;
         }
-        dom["attributes"] = attrData;
-        dom["children"] = childrenData;
+        dom["attributes"] = move(attrData);
+        dom["children"] = move(childrenData);
     }
 
     void DumpHandler::AddExtraAttrs(nlohmann::json &root, const map<int32_t, string_view> &elementTrees, size_t index)

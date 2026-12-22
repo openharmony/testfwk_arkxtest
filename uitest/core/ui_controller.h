@@ -103,6 +103,8 @@ namespace OHOS::uitest {
         bool skipWaitForUiSteady = false;
         bool needAbilityInfo = false;
         bool includeCovered = false;
+        // When false, callers guarantee they do not read Window::bundleName_ from this query result.
+        bool needWindowBundleName = true;
     };
 
     class UiController {

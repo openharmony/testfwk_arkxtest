@@ -458,6 +458,8 @@ namespace OHOS::uitest {
             WindowQueryOption queryOption;
             queryOption.targetDisplay = selector.GetDisplayLocator();
             queryOption.skipWaitForUiSteady = skipWaitForUiSteady;
+            // The find result never exposes Window::bundleName_; only the app locator filter reads it.
+            queryOption.needWindowBundleName = !selector.GetAppLocator().empty();
             UpdateUIWindows(err, queryOption);
             if (err.code_ != NO_ERROR) {
                 return;

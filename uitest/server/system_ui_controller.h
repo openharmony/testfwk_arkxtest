@@ -17,7 +17,10 @@
 #define SYSTEM_UI_CONTROLLER_H
 
 #include <atomic>
+#include <map>
 #include <mutex>
+#include <set>
+#include <utility>
 #include "ui_controller.h"
 
 namespace OHOS::uitest {
@@ -117,6 +120,8 @@ namespace OHOS::uitest {
         std::mutex userMutex_;
         bool ConvertAAMS(int32_t displayId, ApiCallErr &error);
         bool isSingleUser_ = true;
+        // Window ids enumerated by the latest GetWindows, keyed by (userId, windowId).
+        std::set<std::pair<int32_t, int32_t>> knownWindows_;
     };
 }
 

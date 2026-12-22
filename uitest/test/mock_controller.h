@@ -103,6 +103,11 @@ namespace OHOS::uitest {
             windowNodeMap.erase(in.id_);
         }
 
+        WindowQueryOption GetLastQueryOption() const
+        {
+            return lastQueryOption_;
+        }
+
         void SetCurrentUser(int32_t userId)
         {
             currentUser_ = userId;
@@ -120,6 +125,7 @@ namespace OHOS::uitest {
 
         void GetUiWindows(std::map<int32_t, vector<Window>> &out, const WindowQueryOption &option) override
         {
+            lastQueryOption_ = option;
             for (auto iter = testIn.cbegin(); iter != testIn.cend(); ++iter) {
                 Window win = iter->second;
                 if (option.targetDisplay != -1 && win.displayId_ != option.targetDisplay) {
@@ -176,6 +182,7 @@ namespace OHOS::uitest {
         std::map<int32_t, int32_t> displayToUserMap_ = {{0, -1}, {1, -1}};
         int32_t currentUser_ = -1;
         bool touchPadExist_ = false;
+        WindowQueryOption lastQueryOption_;
         int32_t lastActionWindowId_ = -1;
         int64_t lastActionAccessibilityId_ = -1;
         UiLogicalAction lastAction_ = UiLogicalAction::CLICK;
