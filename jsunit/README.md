@@ -2830,10 +2830,10 @@ export default function abilityTest() {
 | 参数 | 说明 | 默认值 |
 |------|------|--------|
 | `-s executeMode <mode>` | 执行模式：`serial` 或 `parallel` | `serial` |
-| `-s workerNum <n>` | Suite 级 Worker 线程数量 | `8` |
+| `-s workerNum <n>` | Suite 级 Worker 线程数量 | `min(CPU 核数, 8)`（自动探测） |
 | `-s maxConcurrency <n>` | 单个 Worker 内 It 级并发池大小 | `5` |
 
-> `workerNum` 控制 Suite 级并发（Worker 线程数），`maxConcurrency` 控制 It 级并发（单个 Worker 内的 Promise 池大小），两者独立。不指定时使用默认值。
+> `workerNum` 控制 Suite 级并发（Worker 线程数），`maxConcurrency` 控制 It 级并发（单个 Worker 内的 Promise 池大小），两者独立。不指定时使用默认值。`workerNum` 默认值通过读取 `/sys/devices/system/cpu/present` 自动探测 CPU 核数（上限 8），探测失败时回退为 8。
 
 **示例：**
 

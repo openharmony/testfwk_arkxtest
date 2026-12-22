@@ -49,7 +49,6 @@ class Hypium {
         let executeMode = abilityDelegatorArguments !== null
             ? abilityDelegatorArguments.parameters['-s executeMode']
             : 'serial';
-        console.info(`${TAG} hypiumTest: detected mode=${executeMode}`);
         console.info(`${TAG}  hypiumTest ENTER, mode=${executeMode}`);
         if (executeMode === 'parallel') {
             const scriptURL = 'entry_test/ets/worker/__parallelWorker.ets';
@@ -126,7 +125,7 @@ class Hypium {
             configService.setConfig(configService.translateParams(abilityDelegatorArguments.parameters));
         }
         if (!configService.parallel.workerNum) {
-            configService.parallel.workerNum = workerNum;
+            configService.parallel.workerNum = workerNum || Hypium.detectCpuCount();
         }
         if (!configService.parallel.maxConcurrency) {
             configService.parallel.maxConcurrency = 5;
@@ -153,12 +152,13 @@ class Hypium {
         abilityDelegator.finishTest('your test finished!!!', 0, () => { });
     }
 
-    static async hypiumParallelTest(abilityDelegator, abilityDelegatorArguments, testsuite, workerScriptUrl, workerNum = 8) {
+    static async hypiumParallelTest(abilityDelegator, abilityDelegatorArguments, testsuite, workerScriptUrl, workerNum) {
         console.info(`${TAG}, hypiumParallelTest call, workerNum=${workerNum}, script=${workerScriptUrl}`);
         const { core, ohReport, configService } = Hypium.setupParallelTestCore(
             abilityDelegator, abilityDelegatorArguments, testsuite, workerNum, workerScriptUrl
         );
-        workerNum = configService.parallel.workerNum || 8;
+        workerNum = configService.parallel.workerNum || Hypium.detectCpuCount();
+        console.info(`${TAG} workerNum=${workerNum}`);
         const suiteService = core.getDefaultService('suite');
         const allSuiteDescs = suiteService.getAllTopLevelSuiteDescs();
         const nonParallelizableDescs = suiteService.collectTopLevelNonParallelizableSuites(suiteService.rootSuite, configService);
@@ -472,6 +472,36 @@ class Hypium {
         }
         console.info(`${TAG}  aggregateParallelSummary result=${JSON.stringify(summary)}`);
         return summary;
+    }
+
+    // ------------------------------------------------------------------
+    // Legacy ThreadWorker path (historical feature, preserved for
+    static detectCpuCount() {
+        try {
+            const content = fs.readTextSync('/sys/devices/system/cpu/present');
+            const trimmed = content.trim();
+            const dashIdx = trimmed.indexOf('-');
+            let cpu = 0;
+            if (dashIdx > 0) {
+                cpu = parseInt(trimmed.substring(dashIdx + 1), 10) -
+                      parseInt(trimmed.substring(0, dashIdx), 10) + 1;
+            } else {
+                cpu = parseInt(trimmed, 10) + 1;
+            }
+            console.info(`${TAG} detectCpuCount: CPU cores=${cpu}`);
+            if (cpu <= 0) {
+                console.info(`${TAG} detectCpuCount: invalid, fallback=8`);
+                return 8;
+            }
+            const result = Math.min(cpu, 8);
+            if (cpu > 8) {
+                console.info(`${TAG} detectCpuCount: capped to 8`);
+            }
+            return result;
+        } catch (e) {
+            console.info(`${TAG} detectCpuCount: failed, fallback=8`);
+            return 8;
+        }
     }
 
     // ------------------------------------------------------------------

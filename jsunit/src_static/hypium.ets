@@ -287,12 +287,13 @@ export class Hypium {
     if (abilityDelegatorArguments !== null) {
       configService.setConfig(configService.translateParams(abilityDelegatorArguments.parameters));
     }
-    // workerNum: independent CLI param (-s workerNum N), default 8. Controls Worker thread count (suite-level).
+    // workerNum: independent CLI param (-s workerNum N). Default = min(CPU cores, 8).
     if (configService.parallel.workerNum === null) {
-      configService.parallel.workerNum = workerNum !== undefined ? workerNum : 8;
+      configService.parallel.workerNum = workerNum !== undefined ? workerNum : Hypium.detectCpuCount();
     }
     const wnRaw = configService.parallel.workerNum;
     const wn: number = wnRaw !== null ? wnRaw : 8;
+    console.info(`${TAG} workerNum=${wn}`);
     // maxConcurrency: independent CLI param (-s maxConcurrency N), default 5. Controls Promise pool size (it-level only).
     if (configService.parallel.maxConcurrency === null) {
       configService.parallel.maxConcurrency = 5;
@@ -614,6 +615,39 @@ export class Hypium {
       summary.duration += s.duration;
     }
     return summary;
+  }
+
+  // Detect CPU core count from /sys/devices/system/cpu/present.
+  // Returns min(CPU cores, 8); fallback 8 on any error.
+  static detectCpuCount(): number {
+    try {
+      const content: string = fs.readTextSync(
+        '/sys/devices/system/cpu/present'
+      );
+      const trimmed: string = content.trim();
+      const dashIdx: number = trimmed.indexOf('-');
+      let cpu: number = 0;
+      if (dashIdx > 0) {
+        const start: number = parseInt(trimmed.substring(0, dashIdx.toInt()), 10);
+        const end: number = parseInt(trimmed.substring((dashIdx + 1).toInt()), 10);
+        cpu = end - start + 1;
+      } else {
+        cpu = parseInt(trimmed, 10) + 1;
+      }
+      console.info(`${TAG} detectCpuCount: CPU cores=${cpu}`);
+      if (cpu <= 0) {
+        console.info(`${TAG} detectCpuCount: invalid, fallback=8`);
+        return 8;
+      }
+      if (cpu > 8) {
+        console.info(`${TAG} abcdefg detectCpuCount: capped to 8`);
+        return 8;
+      }
+      return cpu;
+    } catch (e) {
+      console.info(`${TAG} detectCpuCount: failed, fallback=8`);
+      return 8;
+    }
   }
 
   // ------------------------------------------------------------------

@@ -18,7 +18,6 @@ import { TAG } from './Constant';
 import LogExpectError from './module/report/LogExpectError';
 import { NestFilter } from './module/config/Filter';
 import FailureCaptureService from './module/failure/FailureCaptureService';
-import worker from '@ohos.worker';
 
 function assertTrueFun(actualValue) {
     let actualValueStr = (actualValue === null || actualValue === undefined) ? actualValue :actualValue.toString();
