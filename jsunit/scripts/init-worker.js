@@ -71,7 +71,9 @@ function findProjectRoot(startDir) {
       return path.join(dir, 'entry');
     }
     const parent = path.dirname(dir);
-    if (parent === dir) break;
+    if (parent === dir) {
+      break;
+    }
     dir = parent;
   }
   return null;
