@@ -100,5 +100,5 @@ export const KEYSET = [
     '-s snapshotWhenFail', 'snapshotWhenFail',
     '-s executeMode', 'executeMode',
     '-s maxConcurrency', 'maxConcurrency',
-    '-s suiteWorkerCount', 'suiteWorkerCount',
+    '-s workerNum', 'workerNum',
 ];

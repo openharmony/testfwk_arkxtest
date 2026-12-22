@@ -19,6 +19,7 @@ import { ClassFilter, NotClassFilter, SuiteAndItNameFilter, TestTypesFilter, Nes
 import { TAG, TESTTYPE, LEVEL, SIZE, KEYSET } from '../../Constant';
 import { ConfigIf, ServiceAttrIF, FilterParamIF } from '../../interface';
 import { SuiteService } from '../service/SuiteService';
+import { ParallelConfig } from './ParallelConfig';
 const STRESS_RULE = new RegExp('^[1-9]\\d*$');
 
 class ConfigService {
@@ -46,14 +47,7 @@ class ConfigService {
   private filterParam: FilterParamIF | null;
   public testTag: Array<Array<string>> = []
   // Concurrent execution config
-  public executeMode: string;   // 'serial' | 'worker' | 'async'
-  public maxConcurrency: number | null;  // Concurrency (Worker count / Promise pool size); null = use default
-  public assignedSuites: string[] | null;  // Suites assigned to current worker in worker mode
-  public assignedSpecs: string[] | null;   // Specs assigned to current it-level sub-worker (worker mode only)
-  public parallelSuitesCount: number | null;  // async mode: number of concurrently running top-level describes
-  public workerNum: number | null;  // worker mode: number of Worker threads
-  public itWorkerScriptUrl: string | null;  // worker mode: sub-Worker script URL for it-level concurrency
-  public suiteWorkerCount: number | null;  // worker mode: actual number of concurrently-running suite-level Workers
+  public parallel: ParallelConfig = new ParallelConfig();
   constructor(attr: ServiceAttrIF) {
     this.id = attr.id;
     this.random = false;
@@ -80,14 +74,6 @@ class ConfigService {
     this.filterParam = null;
     this.coreContext = new Core();
     this.testTag = [];
-    this.executeMode = 'serial';
-    this.maxConcurrency = null;
-    this.assignedSuites = null;
-    this.assignedSpecs = null;
-    this.parallelSuitesCount = null;
-    this.workerNum = null;
-    this.itWorkerScriptUrl = null;
-    this.suiteWorkerCount = null;
   }
 
   init(coreContext: Core): void {
@@ -251,21 +237,17 @@ class ConfigService {
       if (params.runSkipped) {
         this.runSkipped = params.runSkipped as string;
       }
-      // Concurrent execution mode parameter parsing: -s executeMode serial|worker|async
-      const executeModeParam = params.executeMode;
-      if (executeModeParam === 'worker') {
-        this.executeMode = 'worker';
-      } else if (executeModeParam === 'async') {
-        this.executeMode = 'async';
-      } else {
-        this.executeMode = 'serial';
+      // Concurrent execution mode: -s executeMode serial|parallel
+      if (params.executeMode !== undefined && params.executeMode !== null) {
+        this.parallel.setExecuteMode(params.executeMode as string);
       }
       // -s maxConcurrency N
       if (params.maxConcurrency !== undefined && params.maxConcurrency !== '' && params.maxConcurrency !== null) {
-        const n = Number(params.maxConcurrency);
-        if (n > 0) {
-          this.maxConcurrency = n;
-        }
+        this.parallel.setMaxConcurrency(params.maxConcurrency as string);
+      }
+      // -s workerNum N (independent from maxConcurrency; controls Worker thread count)
+      if (params.workerNum !== undefined && params.workerNum !== '' && params.workerNum !== null) {
+        this.parallel.setWorkerNum(params.workerNum as string);
       }
       this.random = params.random === 'true' ? true : false;
       this.filterParam = {
@@ -529,6 +511,8 @@ class ConfigService {
           targetParams.executeMode = parameters[key];
         } else if (newKey === 'maxConcurrency') {
           targetParams.maxConcurrency = parameters[key];
+        } else if (newKey === 'workerNum') {
+          targetParams.workerNum = parameters[key];
         }
       }
     }

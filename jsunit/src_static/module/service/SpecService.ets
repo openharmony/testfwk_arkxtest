@@ -92,16 +92,10 @@ class SpecService {
         const sService = suiteService as SuiteService;
         const cService = configService as ConfigService;
         // Worker parallel mode: skip it registration outside assignedSuites.
-        if (cService.executeMode === 'worker' && cService.assignedSuites !== null &&
-          (cService.assignedSuites as string[]).length > 0) {
+        if (cService.parallel.executeMode === 'parallel' && cService.parallel.assignedSuites !== null &&
+          (cService.parallel.assignedSuites as string[]).length > 0) {
           const currentSuiteDesc = sService.getCurrentRunningSuite().description;
-          if ((cService.assignedSuites as string[]).indexOf(currentSuiteDesc) === -1) {
-            return;
-          }
-        }
-        // It-level sub-worker mode: only register the assigned spec (others skipped).
-        if (cService.assignedSpecs !== null && (cService.assignedSpecs as string[]).length > 0) {
-          if ((cService.assignedSpecs as string[]).indexOf(desc) === -1) {
+          if ((cService.parallel.assignedSuites as string[]).indexOf(currentSuiteDesc) === -1) {
             return;
           }
         }

@@ -14,6 +14,7 @@
  */
 
 import { ClassFilter, NotClassFilter, SuiteAndItNameFilter, TestTypesFilter, NestFilter } from './Filter';
+import ParallelConfig from './ParallelConfig';
 import { TAG, TESTTYPE, LEVEL, SIZE, KEYSET } from '../../Constant';
 const STRESS_RULE = /^[1-9]\d*$/;
 
@@ -41,16 +42,8 @@ class ConfigService {
         this.filterXdescribe = [];
         this.testTag = [];
         this.enableFailureCapture = false;
-        // Concurrent execution config (merged from source)
-        this.executeMode = 'serial';  // 'serial' | 'worker' | 'async'
-        this.maxConcurrency = null;   // Concurrency (Worker count / Promise pool size); null = use entry-function default
-        this.assignedSuites = null;   // Suites assigned to current worker in worker mode
-        this.assignedSpecs = null; // Specs assigned to current it-level sub-worker (worker mode only)
-        // Fields used by it-level concurrency (runConcurrentSpecs) to compute
-        // the it-level pool size = floor(maxConcurrency / suiteLevelConcurrency).
-        this.parallelSuitesCount = null; // async mode: number of concurrently running top-level describes
-        this.workerNum = null; // worker mode: number of Worker threads
-        this.itWorkerScriptUrl = null; // worker mode: sub-Worker script URL for it-level concurrency
+        // Concurrent execution config (delegated to ParallelConfig)
+        this.parallel = new ParallelConfig();
     }
 
     init(coreContext) {
@@ -213,34 +206,19 @@ class ConfigService {
     // Parses -s executeMode parameter.
     parseExecuteMode(params) {
         // Concurrent execution mode parameter parsing
-        // -s executeMode serial|worker|async
-        const executeModeParam = params.executeMode;
-        if (executeModeParam === 'worker') {
-            this.executeMode = 'worker';
-        } else if (executeModeParam === 'async') {
-            this.executeMode = 'async';
-        } else {
-            this.executeMode = 'serial';
-        }
+        // -s executeMode serial|parallel
+        this.parallel.setExecuteMode(params.executeMode);
     }
 
-    // Parses -s maxConcurrency and -s suiteWorkerCount parameters.
+    // Parses -s maxConcurrency and -s workerNum parameters.
     parseConcurrency(params) {
-        // -s maxConcurrency N
+        // -s maxConcurrency N: Promise pool size (it-level only), default 5
         if (params.maxConcurrency !== undefined && params.maxConcurrency !== '' && params.maxConcurrency !== null) {
-            const n = Number(params.maxConcurrency);
-            if (n > 0) {
-                this.maxConcurrency = n;
-            }
+            this.parallel.setMaxConcurrency(params.maxConcurrency);
         }
-        // -s suiteWorkerCount N：由主线程注入 parameters 传播到 suite Worker
-        //（主线程实际并发运行的 suite 级 Worker 数），Worker 内
-        // runConcurrentSpecsViaWorker 用它把全局 maxConcurrency 预算均分。
-        if (params.suiteWorkerCount !== undefined && params.suiteWorkerCount !== '' && params.suiteWorkerCount !== null) {
-            const w = Number(params.suiteWorkerCount);
-            if (w > 0) {
-                this.suiteWorkerCount = w;
-            }
+        // -s workerNum N: Worker thread count (worker mode), default 8
+        if (params.workerNum !== undefined && params.workerNum !== '' && params.workerNum !== null) {
+            this.parallel.setWorkerNum(params.workerNum);
         }
     }
 

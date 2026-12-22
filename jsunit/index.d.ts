@@ -171,11 +171,6 @@ export class Hypium {
   // 并行 Worker 端的执行入口（Worker 脚本中调用）
   static hypiumParallelWorkerTest(
     abilityDelegator: Object, abilityDelegatorArguments: Object, testsuite: Function,
-    workerPort: Object, assignedSuites: string[], itWorkerScriptUrl?: string
-  ): void;
-  // it 级子 Worker 端的执行入口（子 Worker 脚本中调用）
-  static hypiumParallelItWorkerTest(
-    abilityDelegator: Object, abilityDelegatorArguments: Object, testsuite: Function,
-    workerPort: Object, assignedSuites: string[], assignedSpecs: string[], itWorkerScriptUrl?: string
+    workerPort: Object, assignedSuites: string[]
   ): void;
 }

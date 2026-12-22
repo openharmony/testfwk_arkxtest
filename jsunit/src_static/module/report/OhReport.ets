@@ -40,6 +40,7 @@ class OhReport {
   // Parallel worker buffering
   public isParallelWorker: boolean;
   public reportBuffer: ReportBufferEntryIF[];
+  private static readonly FLUSH_THRESHOLD: number = 500;
   constructor(attr: ReportAttrIF) {
     this.delegator = attr.delegator;
     this.abilityDelegatorArguments = attr.abilityDelegatorArguments;
@@ -85,6 +86,22 @@ class OhReport {
 
   taskStart(): void {}
 
+  // Flush buffered reports to main thread when threshold reached.
+  private maybeFlushBuffer(): void {
+    if (this.isParallelWorker && this.msgHandle !== null &&
+      this.reportBuffer.length >= OhReport.FLUSH_THRESHOLD) {
+      const flushBatch = this.reportBuffer.splice(0, OhReport.FLUSH_THRESHOLD.toInt());
+      const sendData: WorkerResultIF = {
+        currentThreadName: this.currentThreadName,
+        summary: { total: 0, failure: 0, error: 0, pass: 0, ignore: 0, duration: 0, itItemList: [] },
+        reportBuffer: flushBatch,
+        assignedSuites: []
+      };
+      const msg = new concurrency.Message(1, sendData as Object, this.msgHandle as concurrency.MessageHandler);
+      msg.sendToTarget();
+    }
+  }
+
   // Extracted from taskDone: builds the summary message string.
   private buildTaskDoneMessage(summary: TestcaseSummaryIF): string {
     let message = '\n' + `${PrintTag.OHOS_REPORT_RESULT}: stream=Tests run: ` +
@@ -123,8 +140,8 @@ class OhReport {
       const config = core.getDefaultService('config');
       if (config !== null) {
         const cf = config as ConfigService;
-        if (cf.assignedSuites !== null) {
-          assignedSuites = cf.assignedSuites as string[];
+        if (cf.parallel.assignedSuites !== null) {
+          assignedSuites = cf.parallel.assignedSuites as string[];
         }
       }
     }
@@ -151,6 +168,7 @@ class OhReport {
     console.info(`${message}`);
     if (this.isParallelWorker) {
       this.reportBuffer.push({ type: 'taskDone', suiteDesc: '', messages: [message] });
+      this.maybeFlushBuffer();
     } else {
       await SysTestKit.print(message);
     }
@@ -211,6 +229,7 @@ class OhReport {
         console.info(`${message}`);
         if (this.isParallelWorker) {
           this.reportBuffer.push({ type: 'suiteStart', suiteDesc: suite.getCurrentRunningSuiteDesc(), messages: [message] });
+          this.maybeFlushBuffer();
         } else {
           await SysTestKit.print(message);
         }
@@ -246,6 +265,7 @@ class OhReport {
         console.info(`${message}`);
         if (this.isParallelWorker) {
           this.reportBuffer.push({ type: 'suiteDone', suiteDesc: suite.getCurrentRunningSuiteDesc(), messages: [message] });
+          this.maybeFlushBuffer();
         } else {
           await SysTestKit.print(message);
         }
@@ -279,6 +299,7 @@ class OhReport {
             console.info(`${message}`);
             if (this.isParallelWorker) {
               this.reportBuffer.push({ type: 'specStart', suiteDesc: suiteService.getCurrentRunningSuiteDesc(), messages: [message] });
+              this.maybeFlushBuffer();
             } else {
               await SysTestKit.print(message);
             }
@@ -375,6 +396,7 @@ class OhReport {
         messages: [message, messageStack, messageCode],
         resultCode: 0
       });
+      this.maybeFlushBuffer();
     } else {
       await SysTestKit.print(message);
       await SysTestKit.print(messageStack);

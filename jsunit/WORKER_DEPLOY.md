@@ -1,15 +1,42 @@
-# Worker 脚本部署说明
+## Worker 脚本部署说明
 
-> 本文档说明 `worker` 模式（`-s executeMode worker`）下 ThreadWorker 脚本的部署方式。`async` 模式不需要 Worker 脚本。
+> 本文档说明 `parallel` 模式（`-s executeMode parallel`）下 Worker 脚本的部署方式。`serial` 模式不需要 Worker 脚本。
+>
+> **静态版**（ArkTS `'use static'`）使用 EAWorker，**不需要** Worker 脚本文件。以下说明仅适用于**动态版**（`@ohos/hypium`）。
+
+## 一键生成（推荐）
+
+使用内置 CLI 工具自动生成 Worker 脚本并注册到 `build-profile.json5`：
+
+```bash
+# 在工程根目录执行（将 @ohos+hypium@1.0.31 替换为你实际安装的版本号）
+node oh_modules/.ohpm/@ohos+hypium@1.0.31/oh_modules/@ohos/hypium/scripts/init-worker.js
+
+# 或指定工程路径
+node oh_modules/.ohpm/@ohos+hypium@1.0.31/oh_modules/@ohos/hypium/scripts/init-worker.js --project /path/to/project
+```
+
+> **版本号说明**：将命令中的 `@ohos+hypium@1.0.31` 替换为你实际安装的 hypium 版本号（从 1.0.31 起支持此功能）。可通过 `ls oh_modules/.ohpm/` 查看实际版本。
+
+CLI 会自动：
+1. 查找 `ohosTest` 目录
+2. 在 `ohosTest/ets/worker/` 下生成 `__parallelWorker.ets`
+3. 自动调整 `import testsuite` 路径
+4. 在 `build-profile.json5` 的 `sourceOption.workers` 中注册
+
+该命令是幂等的——多次运行不会重复生成或注册。
+
+> 如果 ohpm 注册了 bin，也可以用 `npx @ohos/hypium init-worker` 执行。
+
+## 手动部署（备选）
 
 ## 脚本用途
 
 | 脚本 | 用途 | 创建者 |
 |------|------|--------|
-| `__parallelWorker.ets` | suite 级 Worker，执行分配到的测试套 | 主线程 `hypiumParallelTest` |
-| `__parallelItWorker.ets` | it 级子 Worker，执行单个 parallelizable 用例 | suite 级 Worker 内 `runConcurrentSpecsViaWorker` |
+| `__parallelWorker.ets` | suite 级 Worker，执行分配到的测试套（抢占式，一次一个） | 主线程 `hypiumParallelTest` |
 
-主线程通过脚本 URL `"entry_test/ets/worker/__parallelWorker.ets"` 创建 suite 级 Worker；it 级子 Worker 的 URL 由 suite 级 URL 自动推导（`__parallelWorker` → `__parallelItWorker`）。
+主线程通过脚本 URL `"entry_test/ets/worker/__parallelWorker.ets"` 创建 Worker。It 级并发使用同进程 Promise 池（无需单独脚本）。
 
 ## 文件放置
 
@@ -22,8 +49,7 @@ entry/
             │   ├── List.test.ets          ← testsuite 入口
             │   └── Ability.test.ets       ← 测试用例
             └── worker/
-                ├── __parallelWorker.ets   ← suite 级 Worker 脚本
-                └── __parallelItWorker.ets ← it 级子 Worker 脚本
+                └── __parallelWorker.ets   ← Worker 脚本（CLI 自动生成）
 ```
 
 ## `__parallelWorker.ets` 脚本内容
@@ -58,65 +84,32 @@ workerPort.onmessage = (e: MessageEvents) => {
     abilityDelegatorArguments,
     testsuite,
     workerPort,
-    e.data.assignedSuites,
-    e.data.itWorkerScriptUrl
-  );
-};
-```
-
-## `__parallelItWorker.ets` 脚本内容
-
-```typescript
-import { MessageEvents, ThreadWorkerGlobalScope, worker } from '@kit.ArkTS';
-import { Hypium } from '@ohos/hypium';
-import testsuite from '../test/List.test';
-
-const workerPort: ThreadWorkerGlobalScope = worker.workerPort;
-
-interface DelegatorArgs {
-  parameters: Record<string, string>;
-  bundleName?: string;
-  testCaseNames?: string;
-  testRunnerClassName?: string;
-  moduleName?: string;
-}
-
-workerPort.onmessage = (e: MessageEvents) => {
-  // 与 __parallelWorker.ets 相同的 abilityDelegatorArguments 防御性处理
-  let rawArgs: DelegatorArgs | null = e.data.abilityDelegatorArguments as DelegatorArgs | null;
-  let parameters: Record<string, string> = (e.data.parameters as Record<string, string>) ?? {};
-  let abilityDelegatorArguments: DelegatorArgs = rawArgs ?? { parameters: parameters };
-  if (abilityDelegatorArguments.parameters === undefined || abilityDelegatorArguments.parameters === null) {
-    abilityDelegatorArguments.parameters = parameters;
-  }
-  // delegator 不通过 postMessage 传递（不可序列化），Worker 线程内自行获取
-  Hypium.hypiumParallelItWorkerTest(
-    null,
-    abilityDelegatorArguments,
-    testsuite,
-    workerPort,
-    e.data.assignedSuites,
-    e.data.assignedSpecs,
-    e.data.itWorkerScriptUrl
+    e.data.assignedSuites
   );
 };
 ```
 
 ## `build-profile.json5` 配置
 
-在工程的 `build-profile.json5` 中注册 Worker 脚本：
+在工程的 `build-profile.json5` 中注册 Worker 脚本（CLI 自动完成，也可手动配置）：
 
 ```json5
 {
   "apiType": "stageMode",
-  "buildOption": {
-    "sourceOption": {
-      "workers": [
-        "entry/src/ohosTest/ets/worker/__parallelWorker.ets",
-        "entry/src/ohosTest/ets/worker/__parallelItWorker.ets"
-      ]
+  "targets": [
+    {
+      "name": "ohosTest",
+      "config": {
+        "buildOption": {
+          "sourceOption": {
+            "workers": [
+              "./src/ohosTest/ets/worker/__parallelWorker.ets"
+            ]
+          }
+        }
+      }
     }
-  }
+  ]
 }
 ```
 
@@ -131,15 +124,15 @@ import testsuite from '../../../test/List.test';  // 示例：更深层级
 
 ## 脚本无需修改
 
-两个 Worker 脚本是通用的——它们只负责接收消息并调用 hypium 框架入口函数（`hypiumParallelWorkerTest` / `hypiumParallelItWorkerTest`），不包含任何业务逻辑。框架的并发调度、报告缓冲、结果回传等全部由 hypium 内部处理，脚本内容无需随测试用例变化而修改。
+Worker 脚本是通用的——只负责接收消息并调用 `Hypium.hypiumParallelWorkerTest`，不含业务逻辑。框架的并发调度、报告缓冲、结果回传等全部由 hypium 内部处理。
 
 ## 验证部署
 
-部署完成后，通过以下命令验证 worker 模式是否正常工作：
+部署完成后，通过以下命令验证 parallel 模式是否正常工作：
 
 ```bash
 hdc shell aa test -b com.example.myapplication -m entry_test \
-  -s unittest OpenHarmonyTestRunner -s timeout 15000 -s executeMode worker
+  -s unittest OpenHarmonyTestRunner -s timeout 15000 -s executeMode parallel
 ```
 
 日志中出现以下内容表示 Worker 脚本部署成功：

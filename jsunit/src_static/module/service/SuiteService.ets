@@ -404,9 +404,9 @@ class SuiteService {
 
         // In worker mode with assignedSuites, only count suites assigned to this worker.
         let childrenSuite = rootSuite.childSuites as Array<StaticSuite>;
-        if (configS.executeMode === 'worker' && configS.assignedSuites !== null &&
-          (configS.assignedSuites as string[]).length > 0) {
-          const assigned = configS.assignedSuites as string[];
+        if (configS.parallel.executeMode === 'parallel' && configS.parallel.assignedSuites !== null &&
+          (configS.parallel.assignedSuites as string[]).length > 0) {
+          const assigned = configS.parallel.assignedSuites as string[];
           childrenSuite = (rootSuite.childSuites as Array<StaticSuite>).filter((suite: StaticSuite) => {
             return assigned.indexOf(suite.description) !== -1;
           });
@@ -587,11 +587,9 @@ class SuiteService {
         }
         let asyncExecute = async () => {
           await core.fireEvents('task', 'taskStart');
-          // Mode-based dispatch: worker -> parallelRun, async -> asyncParallelRun, serial -> asyncRun
-          if (configService.executeMode === 'worker' && configService.assignedSuites !== null) {
+          // Mode-based dispatch: parallel -> parallelRun, serial -> asyncRun
+          if (configService.parallel.executeMode === 'parallel' && configService.parallel.assignedSuites !== null) {
             await this.rootSuite.parallelRun(core);
-          } else if (configService.executeMode === 'async') {
-            await this.rootSuite.asyncParallelRun(core);
           } else {
             await this.rootSuite.asyncRun(core);
           }
@@ -614,31 +612,18 @@ class SuiteService {
     return result;
   }
 
-  // Collect top-level non-parallelizable describes (including upward propagation):
-  // a top-level describe is non-parallelizable if it is marked parallelizable=false
-  // or has any non-parallelizable descendant.
+  // Collect top-level non-parallelizable describes.
+  // Only checks the top-level suite's own isParallelizable flag.
+  // Child suites' parallelizable:false only affects their own specs,
+  // does NOT pull the parent into the serial segment.
   collectTopLevelNonParallelizableSuites(rootSuite: StaticSuite, configService: ConfigService): string[] {
     const nonParallelizableTopLevel: string[] = [];
     for (const suite of rootSuite.childSuites) {
-      const isNonParallelizable = suite.isParallelizable === false || this.hasNonParallelizableDescendant(suite);
-      if (isNonParallelizable) {
+      if (suite.isParallelizable === false) {
         nonParallelizableTopLevel.push(suite.description);
       }
     }
     return nonParallelizableTopLevel;
-  }
-
-  // Check if a suite's descendants have a non-parallelizable mark (upward propagation).
-  hasNonParallelizableDescendant(suite: StaticSuite): boolean {
-    for (const childSuite of suite.childSuites) {
-      if (childSuite.isParallelizable === false) {
-        return true;
-      }
-      if (this.hasNonParallelizableDescendant(childSuite)) {
-        return true;
-      }
-    }
-    return false;
   }
 
   // Worker mode: main thread executes non-parallelizable describes after workers complete.

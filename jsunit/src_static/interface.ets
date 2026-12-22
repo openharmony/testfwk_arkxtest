@@ -48,6 +48,7 @@ export interface ConfigIf {
   tag?: string;
   executeMode?: string;
   maxConcurrency?: string;
+  workerNum?: string;
 }
 
 // Options for describe(desc, options, func) signature.
@@ -58,7 +59,7 @@ export interface SuiteOptions {
 
 // Options for it(name, attr, fn, opt) signature.
 // parallelizable: true marks the spec as parallelizable (participates in concurrent pool);
-// false (default) marks it as serial (only effective when executeMode is 'async' or 'worker').
+// false (default) marks it as serial (only effective when executeMode is 'parallel').
 export interface ItOptions {
   timeout?: number;
   tag?: string;

@@ -17,6 +17,8 @@ import SysTestKit from '../kit/SysTestKit';
 import { collectCoverageData } from '../coverage/coverageCollect';
 import { TAG, PrintTag } from '../../Constant';
 
+const FLUSH_THRESHOLD = 500;
+
 class OhReport {
   constructor(attr) {
     this.delegator = attr.delegator;
@@ -45,10 +47,28 @@ class OhReport {
     if (enabled) {
         this.reportBuffer = [];
         this.index = 0; // reset sequence number
-        console.info(`${TAG}  OhReport.setParallelMode(true), reportBuffer initialized`);
-    } else {
-        console.info(`${TAG}  OhReport.setParallelMode(false)`);
     }
+  }
+
+  // Segmented flush: when buffer reaches FLUSH_THRESHOLD, send partial results
+  // to main thread via workerPort.postMessage to bound memory usage.
+  maybeFlushBuffer() {
+    if (!this.isParallelWorker) {
+      return;
+    }
+    if (this.reportBuffer.length < FLUSH_THRESHOLD) {
+      return;
+    }
+    if (SysTestKit.workerPort === null || SysTestKit.workerPort === undefined) {
+      return;
+    }
+    const flushed = this.reportBuffer.splice(0, FLUSH_THRESHOLD);
+    const partialData = {
+      currentThreadName: this.currentThreadName,
+      partialResults: flushed,
+      isPartial: true
+    };
+    SysTestKit.workerPort.postMessage(partialData);
   }
 
   taskStart() {
@@ -66,17 +86,15 @@ class OhReport {
       console.info(`${message}`);
       if (this.isParallelWorker) {
         // Parallel worker mode: buffer summary message, don't print directly, wait for main thread to replay in order
-        console.info(`${TAG}  OhReport.taskDone BUFFER (parallel worker), reportBuffer.length=${this.reportBuffer.length + 1}`);
         this.reportBuffer.push({ type: 'taskDone', messages: [message] });
+        this.maybeFlushBuffer();
       } else {
-        console.info(`${TAG}  OhReport.taskDone PRINT (direct)`);
         await SysTestKit.print(message);
       }
     }
     if (SysTestKit.workerPort === null || SysTestKit.workerPort === undefined) {
       // Main thread execution complete, finish task.
       console.info(`${TAG}report print success`);
-      console.info(`${TAG}  OhReport.taskDone MAIN THREAD → finishTest`);
       this.delegator.finishTest('your test finished!!!', 0, () => { });
     } else {
       // Worker thread execution complete, send data to main thread.
@@ -113,12 +131,8 @@ class OhReport {
     };
     if (this.isParallelWorker) {
       sendData.reportBuffer = this.reportBuffer;
-      sendData.assignedSuites = this.coreContext.getDefaultService('config').assignedSuites || [];
-      console.info(`${TAG}  OhReport.taskDone WORKER → postMessage (parallel), bufferEntries=${this.reportBuffer.length}, assignedSuites=${JSON.stringify(sendData.assignedSuites)}`);
-    } else {
-      console.info(`${TAG}  OhReport.taskDone WORKER → postMessage (legacy)`);
+      sendData.assignedSuites = this.coreContext.getDefaultService('config').parallel.assignedSuites || [];
     }
-    console.info(`${TAG}, send data to mainThread, ${this.currentThreadName}, ${JSON.stringify(sendData)}`);
     SysTestKit.workerPort.postMessage(sendData);
   }
 
@@ -156,8 +170,8 @@ class OhReport {
       }
       console.info(`${message}`);
       if (this.isParallelWorker) {
-        console.info(`${TAG}  OhReport.suiteStart BUFFER suiteDesc="${this.suiteService.getCurrentRunningSuiteDesc()}"`);
         this.reportBuffer.push({ type: 'suiteStart', suiteDesc: this.suiteService.getCurrentRunningSuiteDesc(), messages: [message] });
+        this.maybeFlushBuffer();
       } else {
         await SysTestKit.print(message);
       }
@@ -187,8 +201,8 @@ class OhReport {
       }
       console.info(`${message}`);
       if (this.isParallelWorker) {
-        console.info(`${TAG}  OhReport.suiteDone BUFFER suiteDesc="${this.suiteService.getCurrentRunningSuiteDesc()}"`);
         this.reportBuffer.push({ type: 'suiteDone', suiteDesc: this.suiteService.getCurrentRunningSuiteDesc(), messages: [message] });
+        this.maybeFlushBuffer();
       } else {
         await SysTestKit.print(message);
       }
@@ -217,6 +231,7 @@ class OhReport {
       if (this.isParallelWorker) {
         console.info(`${TAG}  OhReport.specStart BUFFER suiteDesc="${suiteDesc}", spec="${spec.description}"`);
         this.reportBuffer.push({ type: 'specStart', suiteDesc: suiteDesc, messages: [message] });
+        this.maybeFlushBuffer();
       } else {
         await SysTestKit.print(message);
       }
@@ -299,6 +314,7 @@ class OhReport {
           messages: [message, messageStack, messageCode],
           resultCode: resultCode
         });
+        this.maybeFlushBuffer();
       } else {
         await SysTestKit.print(message);
         await SysTestKit.print(messageStack);

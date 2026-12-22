@@ -1,0 +1,45 @@
+'use static';
+/*
+ * Copyright (c) 2025 Huawei Device Co., Ltd.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Parallel execution configuration, separated from ConfigService for single responsibility.
+export class ParallelConfig {
+  public executeMode: string = 'serial';  // 'serial' | 'parallel'
+  public maxConcurrency: number | null = null;  // It-level Promise pool size; null = use default 5
+  public workerNum: number | null = null;  // Suite-level Worker thread count; null = use default 8
+  public assignedSuites: string[] | null = null;  // Suites assigned to current worker
+
+  setExecuteMode(param: string): void {
+    if (param === 'parallel') {
+      this.executeMode = 'parallel';
+    } else {
+      this.executeMode = 'serial';
+    }
+  }
+
+  setMaxConcurrency(param: string): void {
+    const n = Number(param);
+    if (n > 0) {
+      this.maxConcurrency = n;
+    }
+  }
+
+  setWorkerNum(param: string): void {
+    const w = Number(param);
+    if (w > 0) {
+      this.workerNum = w;
+    }
+  }
+}

@@ -94,5 +94,6 @@ export const KEYSET: string[] = [
     'breakOnError', 'stress', 'coverage', 'skipMessage', 'runSkipped',
     '-s tag', 'tag',
     '-s executeMode', 'executeMode',
-    '-s maxConcurrency', 'maxConcurrency'
+    '-s maxConcurrency', 'maxConcurrency',
+    '-s workerNum', 'workerNum'
 ];

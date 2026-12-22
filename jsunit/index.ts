@@ -41,7 +41,7 @@ export declare namespace xit {
 //   timeout: override default timeout for this spec.
 //   tag: tag for filtering.
 //   parallelizable: true marks the spec as parallelizable (participates in concurrent pool);
-//   false (default) marks it as serial (only effective when executeMode is 'async' or 'worker').
+//   false (default) marks it as serial (only effective when executeMode is 'parallel').
 export interface ItOptions {
     timeout?: number;
     tag?: string;

@@ -292,8 +292,8 @@ class StaticSuite {
     const configService = cService as ConfigService;
     const specService = sService as SpecService;
     const suiteService = suiteSvc as SuiteService;
-    const enableItConcurrency = (configService.executeMode === 'async' || configService.executeMode === 'worker');
-    const isAsyncConcurrent = configService.executeMode === 'async';
+    const enableItConcurrency = configService.parallel.executeMode === 'parallel';
+    const isAsyncConcurrent = false; // parallel mode always uses Worker for suite-level
 
     // Group specs: concurrent (parallelizable suite + parallelizable spec) vs serial.
     const serialSpecs: StaticSpec[] = [];
@@ -314,11 +314,7 @@ class StaticSuite {
 
     // 1. Concurrent segment first.
     if (concurrentSpecs.length > 0) {
-      if (configService.executeMode === 'worker') {
-        await this.runConcurrentSpecsViaEAWorker(concurrentSpecs, coreContext);
-      } else {
-        await this.runConcurrentSpecs(concurrentSpecs, coreContext);
-      }
+      await this.runConcurrentSpecs(concurrentSpecs, coreContext);
     }
 
     // 2. Serial segment after.
@@ -326,28 +322,13 @@ class StaticSuite {
   }
 
   // It-level concurrency pool: executes concurrent specs via a Promise.race pool
-  // with size = floor(maxConcurrency / suiteLevelConcurrency). Each spec runs the
-  // FULL hook chain. currentRunningSpec is re-bound before each await boundary.
+  // with size = maxConcurrency (default 5). Each spec runs the FULL hook chain.
+  // currentRunningSpec is re-bound before each await boundary.
   // Extracted from runConcurrentSpecs: computes it-level pool size.
   private computeItPoolSize(configService: ConfigService): number {
-    const workerNumVal = configService.workerNum;
-    const parallelCountVal = configService.parallelSuitesCount;
-    const maxConcVal = configService.maxConcurrency;
-    let suiteLevelConcurrency: number = 1;
-    if (configService.executeMode === 'worker') {
-      if (workerNumVal !== null) {
-        suiteLevelConcurrency = workerNumVal;
-      }
-    } else {
-      if (parallelCountVal !== null) {
-        suiteLevelConcurrency = parallelCountVal;
-      }
-    }
-    let globalMaxConcurrency: number = 8;
-    if (maxConcVal !== null) {
-      globalMaxConcurrency = maxConcVal;
-    }
-    return Math.max(1, Math.floor(globalMaxConcurrency / suiteLevelConcurrency));
+    const maxConcVal = configService.parallel.maxConcurrency;
+    const result: number = maxConcVal !== null ? maxConcVal : 5;
+    return result;
   }
 
   // Extracted from runConcurrentSpecs: runs one spec with full hook chain.
@@ -419,197 +400,6 @@ class StaticSuite {
     }
   }
 
-  // It-level concurrency via sub-EAWorker threads (worker mode only).
-  // Each parallelizable spec runs in its own sub-EAWorker with
-  // assignedSuites=[this.description] + assignedSpecs=[specItem.description].
-  // The sub-EAWorker re-runs testsuite() (double-filtered to one spec) in
-  // serial mode (executeMode='serial' to avoid recursion) with the full hook
-  // chain. Results return via concurrency.MessageHandler; the parent merges
-  // the sub-worker's reportBuffer into its own for main-thread replay.
-  // Extracted from runConcurrentSpecsViaEAWorker: creates and runs a single sub-EAWorker for one spec.
-  private runOneSpecViaEAWorker(
-    specItem: StaticSpec,
-    idx: number,
-    coreContext: Core,
-    specService: SpecService,
-    ohReport: OhReport,
-    ts: () => void,
-    dlg: abilityDelegatorRegistry.AbilityDelegator,
-    args: abilityDelegatorRegistry.AbilityDelegatorArgs,
-    suiteDesc: string
-  ): Promise<void> {
-    return new Promise<void>((resolve: (value: PromiseLike<void>) => void, reject: (e: Error) => void) => {
-      const subWorker = new EAWorker(`parallel_it_${idx}_${specItem.description}`);
-      subWorker.start();
-      const currentCB = (msg: concurrency.Message) => {
-        const data = msg.getObject() as WorkerResultIF;
-        const summary = data.summary;
-        if (summary.failure > 0) {
-          specItem.fail = new Error(`spec "${specItem.description}" failed in sub-EAWorker`);
-        } else if (summary.error > 0) {
-          specItem.error = new Error(`spec "${specItem.description}" errored in sub-EAWorker`);
-        } else if (summary.ignore > 0) {
-          specItem.isSkip = true;
-          specItem.skipReason = `skipped in sub-EAWorker`;
-        }
-        if ((summary.failure > 0 || summary.error > 0) && specService !== null) {
-          specService.setStatus(true);
-        }
-        if (summary.duration > 0) {
-          specItem.duration = summary.duration;
-          this.duration = this.duration + summary.duration;
-        }
-        specItem.setResult();
-        const subReportBuffer = data.reportBuffer;
-        if (ohReport.isParallelWorker && subReportBuffer.length > 0) {
-          for (const entry of subReportBuffer) {
-            ohReport.reportBuffer.push(entry);
-          }
-        }
-        try { subWorker.quit(); } catch (e) { }
-        resolve(Promise.resolve());
-      };
-      const msgHandler = new concurrency.MessageHandler(currentCB, subWorker);
-      this.setupSubWorkerPostTask(subWorker, msgHandler, specItem, dlg, args, ts, suiteDesc);
-      subWorker.setUncaughtExceptionHandler((e: Error) => {
-        specItem.error = e;
-        if (specService !== null) {
-          specService.setStatus(true);
-        }
-        specItem.setResult();
-        try { subWorker.quit(); } catch (err) { }
-        reject(e);
-      });
-    });
-  }
-
-  // Extracted from runOneSpecViaEAWorker: sets up the sub-EAWorker postTask closure.
-  private setupSubWorkerPostTask(
-    subWorker: EAWorker,
-    msgHandler: concurrency.MessageHandler,
-    specItem: StaticSpec,
-    dlg: abilityDelegatorRegistry.AbilityDelegator,
-    args: abilityDelegatorRegistry.AbilityDelegatorArgs,
-    ts: () => void,
-    suiteDesc: string
-  ): void {
-    subWorker.postTask(() => {
-      const wCore = new Core();
-      wCore.msgHandle = msgHandler;
-      Core.instance!.set(wCore);
-      const core = Core.getInstance();
-      const expectExtend = new ExpectExtend({ id: 'extend' });
-      const subOhReport = new OhReport({ delegator: dlg, abilityDelegatorArguments: args });
-      SysTestKit.delegator = dlg;
-      SysTestKit.testsuiteRef = ts;
-      core.addService('expect', expectExtend);
-      core.init();
-      core.addService('report', subOhReport);
-      subOhReport.init(core);
-      core.subscribeEvent('spec', subOhReport);
-      core.subscribeEvent('suite', subOhReport);
-      core.subscribeEvent('task', subOhReport);
-      const cs = core.getDefaultService('config');
-      if (cs !== null) {
-        const conf = cs as ConfigService;
-        conf.setConfig(conf.translateParams(args.parameters));
-        if (conf.timeout === '') {
-          conf.timeout = '5000';
-        }
-        conf.assignedSuites = [suiteDesc];
-        conf.assignedSpecs = [specItem.description];
-        conf.executeMode = 'serial';
-        conf.itWorkerScriptUrl = null;
-      }
-      subOhReport.setParallelMode(true);
-      ts();
-      core.execute(dlg);
-    });
-  }
-
-  // Extracted from runConcurrentSpecsViaEAWorker: computes itWorkerBudget.
-  private computeItWorkerBudget(configService: ConfigService): number {
-    const workerNumVal = configService.workerNum;
-    const maxConcVal = configService.maxConcurrency;
-    const suiteLevelConcurrency: number = workerNumVal !== null ? workerNumVal : 1;
-    const globalMaxConcurrency: number = maxConcVal !== null ? maxConcVal : 8;
-    const suiteWorkerCountVal = configService.suiteWorkerCount;
-    const suiteWorkerCount: number = suiteWorkerCountVal !== null ? suiteWorkerCountVal : 1;
-    if (suiteWorkerCount > 1) {
-      return Math.max(1, Math.floor(globalMaxConcurrency / suiteWorkerCount));
-    }
-    const suiteSlotsHeld: number = this.isParallelizable ? suiteLevelConcurrency : 1;
-    return Math.max(1, globalMaxConcurrency - suiteSlotsHeld + 1);
-  }
-
-  // Extracted from runConcurrentSpecsViaEAWorker: Promise.race pool scheduling.
-  private async eaWorkerPoolSchedule(
-    concurrentSpecs: StaticSpec[],
-    itWorkerBudget: number,
-    coreContext: Core,
-    specService: SpecService,
-    rep: OhReport,
-    ts: () => void,
-    dlg: abilityDelegatorRegistry.AbilityDelegator,
-    args: abilityDelegatorRegistry.AbilityDelegatorArgs,
-    suiteDesc: string
-  ): Promise<void> {
-    let index = 0;
-    let running: PoolEntry[] = [];
-    const total = concurrentSpecs.length;
-    while (index < total || running.length > 0) {
-      while (running.length < itWorkerBudget && index < total) {
-        const entry = new PoolEntry();
-        const idx = index;
-        entry.promise = this.runOneSpecViaEAWorker(
-          concurrentSpecs[idx], idx, coreContext, specService, rep, ts, dlg, args, suiteDesc
-        )
-          .then(() => { entry.settled = true; })
-          .catch(() => { entry.settled = true; });
-        index++;
-        running.push(entry);
-      }
-      if (running.length > 0) {
-        const promises = running.map((e: PoolEntry) => e.promise);
-        await Promise.race(promises);
-        running = running.filter((e: PoolEntry) => !e.settled);
-      }
-    }
-  }
-
-  async runConcurrentSpecsViaEAWorker(concurrentSpecs: StaticSpec[], coreContext: Core): Promise<void> {
-    const cService = coreContext.getDefaultService('config');
-    if (cService === null) {
-      return;
-    }
-    const configService = cService as ConfigService;
-    const specService = coreContext.getDefaultService('spec') as SpecService;
-    const reportMap = coreContext.getServices('report');
-    let ohReport: OhReport | null = null;
-    if (reportMap !== undefined) {
-      const r = reportMap.get('report');
-      if (r !== undefined) {
-        ohReport = r as OhReport;
-      }
-    }
-    const itWorkerBudget = this.computeItWorkerBudget(configService);
-    console.info(`${TAG} runConcurrentSpecsViaEAWorker: suite="${this.description}", ` +
-      `concurrentSpecs=${concurrentSpecs.length}, itWorkerBudget=${itWorkerBudget}`);
-
-    const testsuiteRef = SysTestKit.testsuiteRef;
-    const delegatorRef = SysTestKit.delegator;
-    const argsRef = ohReport !== null ? ohReport.abilityDelegatorArguments : null;
-    const suiteDesc = this.description;
-    if (testsuiteRef === null || delegatorRef === null || argsRef === null || ohReport === null) {
-      await this.runConcurrentSpecs(concurrentSpecs, coreContext);
-      return;
-    }
-    await this.eaWorkerPoolSchedule(
-      concurrentSpecs, itWorkerBudget, coreContext, specService,
-      ohReport!, testsuiteRef!, delegatorRef!, argsRef!, suiteDesc
-    );
-  }
-
   async asyncRunChildSuites(coreContext: Core): Promise<void> {
     for (let i = 0; i < this.childSuites.length; i++) {
       let beforeEachIt = new Set<(() => void) | (() => Promise<void>)>();
@@ -650,8 +440,7 @@ class StaticSuite {
       await coreContext.fireEvents('suite', 'suiteStart');
     }
 
-    const isWorkerThread = coreContext.msgHandle !== null;
-    await this.runSuiteHooks(coreContext, specService, suiteService, isWorkerThread);
+    await this.runSuiteHooks(coreContext, specService, suiteService);
 
     if (this.description !== '' && hasContent) {
       suiteService.setCurrentRunningSuite(this);
@@ -670,17 +459,14 @@ class StaticSuite {
   private async runSuiteHooks(
     coreContext: Core,
     specService: SpecService,
-    suiteService: SuiteService,
-    isWorkerThread: boolean
+    suiteService: SuiteService
   ): Promise<void> {
-    if (!isWorkerThread) {
-      try {
-        await this.runAsyncHookFunc(this.beforeAll, 'beforeAll');
-      } catch (error) {
-        if (error) {
-          console.error(`${TAG}${(error as Error).stack}`);
-          this.hookError = error as Error;
-        }
+    try {
+      await this.runAsyncHookFunc(this.beforeAll, 'beforeAll');
+    } catch (error) {
+      if (error) {
+        console.error(`${TAG}${(error as Error).stack}`);
+        this.hookError = error as Error;
       }
     }
     if (this.hookError !== null) {
@@ -693,15 +479,13 @@ class StaticSuite {
     if (this.childSuites.length > 0 && this.hookError === null) {
       await this.asyncRunChildSuites(coreContext);
     }
-    if (!isWorkerThread) {
-      try {
-        await this.runAsyncHookFunc(this.afterAll, 'afterAll');
-      } catch (error) {
-        if (error) {
-          console.error(`${TAG}${(error as Error).stack}`);
-          this.hookError = error as Error;
-          specService.setStatus(true);
-        }
+    try {
+      await this.runAsyncHookFunc(this.afterAll, 'afterAll');
+    } catch (error) {
+      if (error) {
+        console.error(`${TAG}${(error as Error).stack}`);
+        this.hookError = error as Error;
+        specService.setStatus(true);
       }
     }
   }
@@ -715,7 +499,7 @@ class StaticSuite {
     }
     const configService = cService as ConfigService;
     const specService = spService as SpecService;
-    const rawAssigned = configService.assignedSuites;
+    const rawAssigned = configService.parallel.assignedSuites;
     const assignedSuites: string[] = rawAssigned !== null ? rawAssigned : [];
 
     const filteredSuites = this.childSuites.filter((suite: StaticSuite) => {
@@ -730,65 +514,6 @@ class StaticSuite {
     }
   }
 
-  // async mode: Promise concurrency pool executes parallelSuites, then non-parallelizable segment.
-  async asyncParallelRun(coreContext: Core): Promise<void> {
-    const cService = coreContext.getDefaultService('config');
-    const spService = coreContext.getDefaultService('spec');
-    const sService = coreContext.getDefaultService('suite');
-    if (cService === null || spService === null || sService === null) {
-      return;
-    }
-    const configService = cService as ConfigService;
-    const specService = spService as SpecService;
-    const suiteService = sService as SuiteService;
-    const maxConcVal = configService.maxConcurrency;
-    const maxConcurrency: number = maxConcVal !== null ? maxConcVal : 8;
-
-    const nonParallelizableDescs = suiteService.collectTopLevelNonParallelizableSuites(this, configService);
-
-    const parallelSuites = this.childSuites.filter((suite: StaticSuite) => {
-      return nonParallelizableDescs.indexOf(suite.description) === -1;
-    });
-    const nonParallelizableSuites = this.childSuites.filter((suite: StaticSuite) => {
-      return nonParallelizableDescs.indexOf(suite.description) !== -1;
-    });
-
-    // Record suite-level concurrency count for it-level pool sizing.
-    configService.parallelSuitesCount = parallelSuites.length;
-
-    await this.runConcurrentSuites(parallelSuites, maxConcurrency, coreContext);
-
-    for (const suite of nonParallelizableSuites) {
-      if (configService.isBreakOnError() && specService.getStatus()) {
-        break;
-      }
-      await suite.asyncRun(coreContext);
-    }
-  }
-
-  // Concurrency pool: limit simultaneously pending suite Promises to maxConcurrency.
-  async runConcurrentSuites(suites: StaticSuite[], maxConcurrency: number, coreContext: Core): Promise<void> {
-    const total = suites.length;
-    let index = 0;
-    let running: PoolEntry[] = [];
-
-    while (index < total || running.length > 0) {
-      while (running.length < maxConcurrency && index < total) {
-        const entry = new PoolEntry();
-        const idx = index;
-        entry.promise = suites[idx].asyncRun(coreContext)
-          .then(() => { entry.settled = true; })
-          .catch(() => { entry.settled = true; });
-        index++;
-        running.push(entry);
-      }
-      if (running.length > 0) {
-        const promises = running.map((e: PoolEntry) => e.promise);
-        await Promise.race(promises);
-        running = running.filter((e: PoolEntry) => !e.settled);
-      }
-    }
-  }
 }
 
 export { StaticSuite };

@@ -22,7 +22,11 @@ import DataDriver from './module/config/DataDriver';
 import { ExpectExtend } from './module/assert/ExpectExtend';
 import { OhReport } from './module/report/OhReport';
 import { SysTestKit } from './module/kit/SysTestKit';
-import { DataDriverAttr, DataDriverData, DataDriverSuite, TestcaseSummaryIF, SendData, TestcaseRet, ItItemIF, ReportBufferEntryIF, WorkerResultIF } from './interface';
+import {
+  DataDriverAttr, DataDriverData, DataDriverSuite,
+  TestcaseSummaryIF, ReportBufferEntryIF, WorkerResultIF,
+  TestcaseRet, ItItemIF, SendData
+} from './interface';
 import { AnyType } from './module/types/common';
 import { ConfigService } from './module/config/configService';
 import hilog from '@ohos.hilog';
@@ -190,11 +194,10 @@ export class Hypium {
 
   // ------------------------------------------------------------------
   // Mode dispatcher: reads -s executeMode from the CLI parameters and
-  // branches to serial / async / worker entry points.
-  //   - serial: all suites run in order on the main thread (legacy).
-  //   - async : main-thread Promise.race pool, no child threads.
-  //   - worker: EAWorker child threads (suite-level) + in-thread
-  //             Promise pool (it-level). No worker script files needed.
+  // branches to serial / parallel entry points.
+  //   - serial: all suites run in order on the main thread.
+  //   - parallel: EAWorker child threads (suite-level) + in-thread
+  //               Promise pool (it-level).
   // ------------------------------------------------------------------
   static hypiumTest(
     abilityDelegator: abilityDelegatorRegistry.AbilityDelegator,
@@ -210,11 +213,7 @@ export class Hypium {
       }
     }
     console.info(`${TAG} hypiumTest: detected mode=${executeMode}`);
-    if (executeMode === 'async') {
-      Hypium.hypiumAsyncTest(abilityDelegator, abilityDelegatorArguments, testsuite);
-      return;
-    }
-    if (executeMode === 'worker') {
+    if (executeMode === 'parallel') {
       Hypium.hypiumParallelTest(abilityDelegator, abilityDelegatorArguments, testsuite);
       return;
     }
@@ -258,80 +257,9 @@ export class Hypium {
   }
 
   // ------------------------------------------------------------------
-  // Async mode: main-thread Promise.race concurrency pool.
-  // describe-level + it-level concurrency, no child threads.
-  // ------------------------------------------------------------------
-  static async hypiumAsyncTest(
-    abilityDelegator: abilityDelegatorRegistry.AbilityDelegator,
-    abilityDelegatorArguments: abilityDelegatorRegistry.AbilityDelegatorArgs,
-    testsuite: () => void,
-    maxConcurrency?: number
-  ): Promise<void> {
-    const mc: number = maxConcurrency !== undefined ? maxConcurrency : 8;
-    const core = Core.getInstance();
-    core.addService('expect', new ExpectExtend({ id: 'extend' }));
-    const ohReport = new OhReport({
-      delegator: abilityDelegator,
-      abilityDelegatorArguments: abilityDelegatorArguments,
-    });
-    core.addService('report', ohReport);
-    SysTestKit.delegator = abilityDelegator;
-    core.init();
-    core.subscribeEvent('spec', ohReport);
-    core.subscribeEvent('suite', ohReport);
-    core.subscribeEvent('task', ohReport);
-
-    const cService = core.getDefaultService('config');
-    if (cService !== null && abilityDelegatorArguments !== null) {
-      const configService = cService as ConfigService;
-      configService.setConfig(configService.translateParams(abilityDelegatorArguments.parameters));
-      // Force async mode.
-      configService.executeMode = 'async';
-      if (configService.maxConcurrency === null) {
-        configService.maxConcurrency = mc;
-      }
-    }
-
-    // Register all suites (options.parallelizable takes effect here).
-    testsuite();
-
-    const ss = core.getDefaultService('suite');
-    if (ss === null) {
-      return;
-    }
-    const suiteService = ss as SuiteService;
-    const rootSuite = suiteService.rootSuite;
-
-    const asyncStartTime = SysTestKit.getRealTime();
-    await core.fireEvents('task', 'taskStart');
-    await rootSuite.asyncParallelRun(core);
-    const asyncEndTime = SysTestKit.getRealTime();
-
-    const summary = suiteService.getSummary();
-    const hasFailure = summary.failure > 0 || summary.error > 0;
-    const message =
-      '\n' + `${PrintTag.OHOS_REPORT_RESULT}: stream=Tests run: ` + summary.total +
-      ', Failure: ' + summary.failure +
-      ', Error: ' + summary.error +
-      ', Pass: ' + summary.pass +
-      ', Ignore: ' + summary.ignore +
-      '\n' + `${PrintTag.OHOS_REPORT_CODE}: ` + (hasFailure ? -1 : 0) +
-      '\n' + `${PrintTag.OHOS_REPORT_STATUS}: taskconsuming=` + (asyncEndTime - asyncStartTime) + '\n';
-    console.info(`${message}`);
-    abilityDelegator.printSync(message);
-
-    console.info(`${TAG}, [end] async test`);
-    abilityDelegator.finishTest('your test finished!!!', 0, () => { });
-  }
-
-  // ------------------------------------------------------------------
-  // Worker mode: suite-level EAWorker child threads.
-  // Each EAWorker runs an assigned subset of suites in its own thread via
-  // postTask(closure). The closure captures testsuite/delegator/assignedSuites
-  // directly, so no worker script files, no build-profile registration, and no
-  // postMessage serialization of arguments are needed. Results flow back via
-  // concurrency.MessageHandler. it-level concurrency runs within each thread
-  // via the Promise.race pool (runConcurrentSpecs), so no nested sub-workers.
+  // Parallel mode: suite-level EAWorker child threads + it-level Promise pool.
+  // Framework auto-selects: suite-level → EAWorker, it-level → same-process
+  // Promise.race pool. User only passes -s executeMode parallel.
   // ------------------------------------------------------------------
   static async hypiumParallelTest(
     abilityDelegator: abilityDelegatorRegistry.AbilityDelegator,
@@ -339,7 +267,6 @@ export class Hypium {
     testsuite: () => void,
     workerNum?: number
   ): Promise<void> {
-    let wn: number = workerNum !== undefined ? workerNum : 8;
     const core = Core.getInstance();
     core.addService('expect', new ExpectExtend({ id: 'extend' }));
     const ohReport = new OhReport({
@@ -360,14 +287,16 @@ export class Hypium {
     if (abilityDelegatorArguments !== null) {
       configService.setConfig(configService.translateParams(abilityDelegatorArguments.parameters));
     }
-    if (configService.maxConcurrency === null) {
-      configService.maxConcurrency = wn;
+    // workerNum: independent CLI param (-s workerNum N), default 8. Controls Worker thread count (suite-level).
+    if (configService.parallel.workerNum === null) {
+      configService.parallel.workerNum = workerNum !== undefined ? workerNum : 8;
     }
-    const maxConcVal = configService.maxConcurrency;
-    if (maxConcVal !== null) {
-      wn = maxConcVal;
+    const wnRaw = configService.parallel.workerNum;
+    const wn: number = wnRaw !== null ? wnRaw : 8;
+    // maxConcurrency: independent CLI param (-s maxConcurrency N), default 5. Controls Promise pool size (it-level only).
+    if (configService.parallel.maxConcurrency === null) {
+      configService.parallel.maxConcurrency = 5;
     }
-    configService.workerNum = wn;
 
     // Register all suites on the main Core (for discovery + result syncing).
     testsuite();
@@ -391,77 +320,16 @@ export class Hypium {
 
     await core.fireEvents('task', 'taskStart');
 
-    // beforeAll runs once on the main thread (EAWorker threads skip it).
-    await Hypium.runBeforeAllOnMainThread(suiteService, parallelSuiteDescs);
     const startTime = SysTestKit.getRealTime();
 
-    let suiteBatches: string[][] = [];
-    if (parallelSuiteDescs.length === 0) {
-      suiteBatches = [];
-    } else if (parallelSuiteDescs.length === 1 || wn <= 1) {
-      suiteBatches = [parallelSuiteDescs];
-    } else {
-      suiteBatches = Hypium.distributeSuites(parallelSuiteDescs, wn);
-    }
-
-    // Effective concurrency = number of EAWorkers that will actually run
-    // (non-empty batches). This is passed to each worker so the it-level pool
-    // size = floor(maxConcurrency / effectiveWorkerNum). Without this, passing
-    // the raw wn (e.g. 8) when only 1 worker runs makes itPoolSize=1 and the
-    // parallelizable its run sequentially.
-    let effectiveWorkerNum: number = 0;
-    for (const b of suiteBatches) {
-      if (b.length > 0) {
-        effectiveWorkerNum++;
-      }
-    }
-    if (effectiveWorkerNum === 0 && parallelSuiteDescs.length > 0) {
-      effectiveWorkerNum = 1;
-    }
-    configService.workerNum = effectiveWorkerNum;
-
-    // suiteWorkerCount = actual number of concurrently-running suite-level EAWorkers.
-    // Passed to each Worker so runConcurrentSpecsViaEAWorker can compute the per-suite
-    // it-level sub-Worker budget as floor(maxConcurrency / suiteWorkerCount).
-    const suiteWorkerCount = effectiveWorkerNum;
-    console.info(`${TAG}, effectiveWorkerNum=${effectiveWorkerNum}, suiteWorkerCount=${suiteWorkerCount}`);
-
-    // Spawn one EAWorker per non-empty batch.
-    const wrappedPromises: Promise<WorkerResultIF | null>[] = [];
-    for (let i = 0; i < suiteBatches.length; i++) {
-      const assigned = suiteBatches[i];
-      let p: Promise<WorkerResultIF | null>;
-      if (assigned.length === 0) {
-        const emptySummary: TestcaseSummaryIF = {
-          total: 0, failure: 0, error: 0, pass: 0, ignore: 0, duration: 0, itItemList: []
-        };
-        const emptyResult: WorkerResultIF = {
-          currentThreadName: `worker_${i}`,
-          summary: emptySummary,
-          reportBuffer: [],
-          assignedSuites: []
-        } as WorkerResultIF;
-        p = Promise.resolve(emptyResult).then((r: WorkerResultIF): WorkerResultIF | null => r);
-      } else {
-        p = Hypium.createParallelEAWorkerPromise(
-          i, testsuite, abilityDelegator, abilityDelegatorArguments, assigned, effectiveWorkerNum, suiteWorkerCount
-        )
-          .then((r: WorkerResultIF): WorkerResultIF | null => r)
-          .catch((): WorkerResultIF | null => null);
-      }
-      wrappedPromises.push(p);
-    }
-
-    const settledResults = await Promise.all(wrappedPromises);
+    // Preemptive Worker distribution: workers pull suites from a queue.
     const allResults: WorkerResultIF[] = [];
-    for (const r of settledResults) {
-      if (r !== null) {
-        allResults.push(r);
-      }
+    if (parallelSuiteDescs.length > 0) {
+      await Hypium.runPreemptiveWorkers(
+        parallelSuiteDescs, wn, testsuite,
+        abilityDelegator, abilityDelegatorArguments, allResults
+      );
     }
-
-    // afterAll runs once on the main thread (EAWorker threads skip it).
-    await Hypium.runAfterAllOnMainThread(suiteService, parallelSuiteDescs);
 
     // Sync worker it-item results onto main-thread spec objects.
     Hypium.applyWorkerResultsToSuite(suiteService, allResults);
@@ -475,105 +343,119 @@ export class Hypium {
       await suiteService.runSerialPhase(suiteService.rootSuite, core);
     }
 
-    // Aggregate final summary (worker results + non-parallelizable segment).
+    // Aggregate final summary.
     const finalSummary = Hypium.aggregateParallelSummary(allResults);
     if (nonParallelizableDescs.length > 0) {
-      const origAssigned = configService.assignedSuites;
-      const origExecuteMode = configService.executeMode;
-      configService.assignedSuites = nonParallelizableDescs;
-      configService.executeMode = 'worker';
-      const nonParallelizableSummary = suiteService.getSummary();
-      configService.assignedSuites = origAssigned;
-      configService.executeMode = origExecuteMode;
-      finalSummary.total += nonParallelizableSummary.total;
-      finalSummary.failure += nonParallelizableSummary.failure;
-      finalSummary.error += nonParallelizableSummary.error;
-      finalSummary.pass += nonParallelizableSummary.pass;
-      finalSummary.ignore += nonParallelizableSummary.ignore;
-      finalSummary.duration += nonParallelizableSummary.duration;
+      const origAssigned = configService.parallel.assignedSuites;
+      const origExecuteMode = configService.parallel.executeMode;
+      configService.parallel.assignedSuites = nonParallelizableDescs;
+      configService.parallel.executeMode = 'parallel';
+      const nonPSummary = suiteService.getSummary();
+      configService.parallel.assignedSuites = origAssigned;
+      configService.parallel.executeMode = origExecuteMode;
+      finalSummary.total += nonPSummary.total;
+      finalSummary.failure += nonPSummary.failure;
+      finalSummary.error += nonPSummary.error;
+      finalSummary.pass += nonPSummary.pass;
+      finalSummary.ignore += nonPSummary.ignore;
+      finalSummary.duration += nonPSummary.duration;
     }
 
     const endTime = SysTestKit.getRealTime();
-    const taskConsuming = endTime - startTime;
-    const hasFailure = finalSummary.failure > 0 || finalSummary.error > 0;
-    const message =
-      '\n' + `${PrintTag.OHOS_REPORT_RESULT}: stream=Tests run: ` + finalSummary.total +
-      ', Failure: ' + finalSummary.failure +
-      ', Error: ' + finalSummary.error +
-      ', Pass: ' + finalSummary.pass +
-      ', Ignore: ' + finalSummary.ignore +
-      '\n' + `${PrintTag.OHOS_REPORT_CODE}: ` + (hasFailure ? -1 : 0) +
-      '\n' + `${PrintTag.OHOS_REPORT_STATUS}: taskconsuming=` + taskConsuming + '\n';
-    console.info(`${message}`);
-    abilityDelegator.printSync(message);
-
-    console.info(`${TAG}, [end] parallel test`);
-    abilityDelegator.finishTest('your test finished!!!', 0, () => { });
+    Hypium.printParallelFinalSummary(
+      abilityDelegator, finalSummary, endTime - startTime
+    );
   }
 
-  // Create a single suite-level EAWorker promise.
-  // The postTask closure captures testsuite/delegator/assignedSuites directly,
-  // so no serialization is needed. Results return via concurrency.MessageHandler.
-  static createParallelEAWorkerPromise(
-    workerIdx: number,
-    testsuite: () => void,
+  // Preemptive Worker scheduling state — class-level to avoid nested functions.
+  private static preemptQueue: string[] = [];
+  private static preemptActive: number = 0;
+  private static preemptOnComplete: () => void = () => {};
+  private static preemptResults: WorkerResultIF[] = [];
+  private static preemptTestsuite: (() => void) | null = null;
+  private static preemptDelegator: abilityDelegatorRegistry.AbilityDelegator | null = null;
+  private static preemptArgs: abilityDelegatorRegistry.AbilityDelegatorArgs | null = null;
+
+  static async runPreemptiveWorkers(
+    suiteDescs: string[], workerNum: number, testsuite: () => void,
     abilityDelegator: abilityDelegatorRegistry.AbilityDelegator,
     abilityDelegatorArguments: abilityDelegatorRegistry.AbilityDelegatorArgs,
-    assignedSuites: string[],
-    workerNum: number,
-    suiteWorkerCount: number
-  ): Promise<WorkerResultIF> {
-    return new Promise<WorkerResultIF>((resolve: (value: WorkerResultIF) => void, reject: (reason: Error) => void) => {
-      const eaWorker = new EAWorker(`parallel_${workerIdx}`);
-      eaWorker.start();
-      console.info(`${TAG}, createEAWorkerPromise parallel_${workerIdx}, assigned=${JSON.stringify(assignedSuites)}`);
-
-      const currentCB = (msg: concurrency.Message) => {
-        const data = msg.getObject() as WorkerResultIF;
-        try {
-          eaWorker.quit();
-        } catch (e) {
-          hilog.error(domain, tag, 'EAWorker quit error: ' + (e as Error).message);
-        }
-        resolve(data);
+    allResults: WorkerResultIF[]
+  ): Promise<void> {
+    Hypium.preemptQueue = [...suiteDescs];
+    Hypium.preemptActive = 0;
+    Hypium.preemptResults = allResults;
+    Hypium.preemptTestsuite = testsuite;
+    Hypium.preemptDelegator = abilityDelegator;
+    Hypium.preemptArgs = abilityDelegatorArguments;
+    return new Promise<void>((resolve: (v: void | PromiseLike<void>) => void) => {
+      Hypium.preemptOnComplete = () => {
+        resolve(undefined);
       };
-      const msgHandler = new concurrency.MessageHandler(currentCB, eaWorker);
-
-      eaWorker.postTask(() => {
-        // Worker thread: install a fresh thread-local Core carrying the message
-        // handler, then run only the assigned suites.
-        const wCore = new Core();
-        wCore.msgHandle = msgHandler;
-        Core.instance!.set(wCore);
-        Hypium.hypiumParallelWorkerTestEA(
-          abilityDelegator, abilityDelegatorArguments, testsuite, assignedSuites, workerNum, suiteWorkerCount
-        );
-      });
-
-      eaWorker.setUncaughtExceptionHandler((e: Error) => {
-        hilog.error(domain, tag, 'EAWorker uncaught error: ' + e.message);
-        try {
-          eaWorker.quit();
-        } catch (quitErr) {
-          hilog.error(domain, tag, 'EAWorker quit error: ' + (quitErr as Error).message);
-        }
-        reject(e);
-      });
+      Hypium.spawnPreemptiveWorkers(workerNum, suiteDescs.length);
     });
   }
 
+  private static preemptTryAssignNext(eaWorker: EAWorker, workerIdx: number): void {
+    if (Hypium.preemptQueue.length > 0) {
+      const desc = Hypium.preemptQueue.shift() as string;
+      Hypium.preemptLaunchSuite(eaWorker, workerIdx, desc);
+    } else {
+      Hypium.preemptActive--;
+      if (Hypium.preemptActive === 0) {
+        Hypium.preemptOnComplete();
+      }
+      try { eaWorker.quit(); } catch (e) { }
+    }
+  }
+
+  private static preemptLaunchSuite(
+    eaWorker: EAWorker, workerIdx: number, suiteDesc: string
+  ): void {
+    const cb = (msg: concurrency.Message) => {
+      Hypium.preemptResults.push(msg.getObject() as WorkerResultIF);
+      Hypium.preemptTryAssignNext(eaWorker, workerIdx);
+    };
+    const msgHandler = new concurrency.MessageHandler(cb, eaWorker);
+    const ts = Hypium.preemptTestsuite as (() => void);
+    const dlg = Hypium.preemptDelegator as abilityDelegatorRegistry.AbilityDelegator;
+    const args = Hypium.preemptArgs as abilityDelegatorRegistry.AbilityDelegatorArgs;
+    eaWorker.postTask(() => {
+      const wCore = new Core();
+      wCore.msgHandle = msgHandler;
+      Core.instance!.set(wCore);
+      Hypium.hypiumParallelWorkerTest(dlg, args, ts, [suiteDesc]);
+    });
+  }
+
+  // Spawns EAWorker instances and assigns first suites.
+  static spawnPreemptiveWorkers(workerNum: number, suiteCount: number): void {
+    const actual = Math.min(workerNum, suiteCount);
+    for (let i = 0; i < actual; i++) {
+      const eaWorker = new EAWorker(`parallel_${i}`);
+      eaWorker.start();
+      Hypium.preemptActive++;
+      eaWorker.setUncaughtExceptionHandler((e: Error) => {
+        hilog.error(domain, tag, 'EAWorker crash: ' + e.message);
+        Hypium.preemptActive--;
+        if (Hypium.preemptActive === 0) {
+          Hypium.preemptOnComplete();
+        }
+      });
+      Hypium.preemptTryAssignNext(eaWorker, i);
+    }
+  }
+
   // Per-EAWorker entry (runs inside postTask on the worker thread).
-  // Sets up the worker's Core, forces executeMode='worker' + assignedSuites so
+  // Sets up the worker's Core, forces executeMode='parallel' + assignedSuites so
   // testsuite() registers only the assigned suites, enables report buffering,
   // then core.execute() runs parallelRun (assigned suites only). it-level
-  // concurrency uses the in-thread Promise pool (itWorkerScriptUrl=null).
-  static hypiumParallelWorkerTestEA(
+  // concurrency uses the in-thread Promise pool.
+  static hypiumParallelWorkerTest(
     abilityDelegator: abilityDelegatorRegistry.AbilityDelegator,
     abilityDelegatorArguments: abilityDelegatorRegistry.AbilityDelegatorArgs,
     testsuite: () => void,
-    assignedSuites: string[],
-    workerNum: number,
-    suiteWorkerCount: number
+    assignedSuites: string[]
   ): void {
     const core = Core.getInstance();
     const expectExtend = new ExpectExtend({ id: 'extend' });
@@ -600,42 +482,42 @@ export class Hypium {
       if (configService.timeout === '') {
         configService.timeout = '5000';
       }
-      configService.assignedSuites = assignedSuites;
-      configService.executeMode = 'worker';
-      // No ThreadWorker sub-worker script; it-level concurrency falls back to
-      // the in-thread Promise pool (runConcurrentSpecs).
-      configService.itWorkerScriptUrl = null;
-      // workerNum = effective number of concurrently-running EAWorkers (passed in
-      // from the main thread). itPoolSize = floor(maxConcurrency / workerNum).
-      configService.workerNum = workerNum;
-      // Actual number of concurrently-running suite-level Workers (passed from main thread).
-      // runConcurrentSpecsViaEAWorker uses this to compute per-suite sub-Worker budget
-      // as floor(maxConcurrency / suiteWorkerCount).
-      configService.suiteWorkerCount = suiteWorkerCount;
-      // maxConcurrency: prefer CLI value; leave null so runConcurrentSpecs
-      // defaults to 8 (do NOT default to workerNum, which may be 1).
+      configService.parallel.assignedSuites = assignedSuites;
+      configService.parallel.executeMode = 'parallel';
+      // workerNum: independent CLI param (-s workerNum N), default 8.
+      if (configService.parallel.workerNum === null) {
+        configService.parallel.workerNum = 8;
+      }
+      // maxConcurrency: independent CLI param (-s maxConcurrency N), default 5 (Promise pool only).
+      if (configService.parallel.maxConcurrency === null) {
+        configService.parallel.maxConcurrency = 5;
+      }
     }
     // Buffer reports in the worker; main thread replays them in order.
     ohReport.setParallelMode(true);
-
-    // Expose testsuite to StaticSuite.runConcurrentSpecsViaEAWorker so each
-    // it-level sub-EAWorker can re-register testsuite() filtered to one spec.
-    SysTestKit.testsuiteRef = testsuite;
 
     testsuite();
     core.execute(abilityDelegator);
   }
 
-  // Round-robin distribute suite names into workerNum batches.
-  static distributeSuites(allSuiteDescs: string[], workerNum: number): string[][] {
-    const batches: string[][] = [];
-    for (let i = 0; i < workerNum; i++) {
-      batches.push([]);
-    }
-    for (let idx = 0; idx < allSuiteDescs.length; idx++) {
-      batches[(idx % workerNum).toInt()].push(allSuiteDescs[idx]);
-    }
-    return batches;
+  // Prints final summary and calls finishTest.
+  static printParallelFinalSummary(
+    abilityDelegator: abilityDelegatorRegistry.AbilityDelegator,
+    summary: TestcaseSummaryIF, taskConsuming: number
+  ): void {
+    const hasFailure = summary.failure > 0 || summary.error > 0;
+    const message =
+      '\n' + `${PrintTag.OHOS_REPORT_RESULT}: stream=Tests run: ` + summary.total +
+      ', Failure: ' + summary.failure +
+      ', Error: ' + summary.error +
+      ', Pass: ' + summary.pass +
+      ', Ignore: ' + summary.ignore +
+      '\n' + `${PrintTag.OHOS_REPORT_CODE}: ` + (hasFailure ? -1 : 0) +
+      '\n' + `${PrintTag.OHOS_REPORT_STATUS}: taskconsuming=` + taskConsuming + '\n';
+    console.info(`${message}`);
+    abilityDelegator.printSync(message);
+    console.info(`${TAG}, [end] parallel test`);
+    abilityDelegator.finishTest('your test finished!!!', 0, () => { });
   }
 
   // Replay all workers' buffered reports to the delegator (skipping taskDone entries).
@@ -717,40 +599,6 @@ export class Hypium {
     return null;
   }
 
-  // Run beforeAll once on the main thread for the given parallel suites.
-  static async runBeforeAllOnMainThread(suiteService: SuiteService, parallelSuiteDescs: string[]): Promise<void> {
-    for (const suiteDesc of parallelSuiteDescs) {
-      const suiteItem = Hypium.findSuiteByDesc(suiteService.rootSuite, suiteDesc);
-      if (suiteItem === null) {
-        continue;
-      }
-      if (suiteItem.beforeAll.size > 0) {
-        try {
-          await suiteItem.runAsyncHookFunc(suiteItem.beforeAll, 'beforeAll');
-        } catch (error) {
-          suiteItem.hookError = error as Error;
-        }
-      }
-    }
-  }
-
-  // Run afterAll once on the main thread for the given parallel suites.
-  static async runAfterAllOnMainThread(suiteService: SuiteService, parallelSuiteDescs: string[]): Promise<void> {
-    for (const suiteDesc of parallelSuiteDescs) {
-      const suiteItem = Hypium.findSuiteByDesc(suiteService.rootSuite, suiteDesc);
-      if (suiteItem === null) {
-        continue;
-      }
-      if (suiteItem.afterAll.size > 0) {
-        try {
-          await suiteItem.runAsyncHookFunc(suiteItem.afterAll, 'afterAll');
-        } catch (error) {
-          console.error(`${TAG} runAfterAllOnMainThread error: ${(error as Error).stack}`);
-        }
-      }
-    }
-  }
-
   // Sum all worker summaries into one.
   static aggregateParallelSummary(allResults: WorkerResultIF[]): TestcaseSummaryIF {
     const summary: TestcaseSummaryIF = {
@@ -770,10 +618,10 @@ export class Hypium {
 
   // ------------------------------------------------------------------
   // Legacy EAWorker path (historical feature, preserved for existing
-  // callers that invoke Hypium.hypiumInitEAWorkers directly). Each worker
-  // runs the FULL testsuite; results are merged by deduping the itItemList
-  // by description. Independent of -s executeMode worker (which uses
-  // hypiumParallelTest / suite distribution).
+  // callers that invoke Hypium.hypiumInitEAWorkers directly). Each
+  // worker runs the FULL testsuite; results are merged by deduping the
+  // itItemList by description. Independent of -s executeMode parallel
+  // (which uses hypiumParallelTest / suite distribution).
   // ------------------------------------------------------------------
   static async hypiumInitEAWorkers(
     abilityDelegator: abilityDelegatorRegistry.AbilityDelegator,
@@ -781,91 +629,116 @@ export class Hypium {
     workerNum: int,
     testsuite: () => void
   ): Promise<void> {
-    let workerPromiseArray: Promise<TestcaseSummaryIF>[] = [];
-    let startTime = SysTestKit.getRealTime();
+    const workerPromiseArray: Promise<TestcaseSummaryIF>[] = [];
+    const startTime = SysTestKit.getRealTime();
     Core.getInstance();
     for (let i = 0; i < workerNum; i++) {
-      const workerPromise: Promise<TestcaseSummaryIF> = Hypium.createEAWorkerPromise(i, testsuite, abilityDelegator,
-        abilityDelegatorArguments) as Promise<TestcaseSummaryIF>;
-      workerPromiseArray.push(workerPromise);
+      const wp = Hypium.createEAWorkerPromise(
+        i, testsuite, abilityDelegator, abilityDelegatorArguments
+      );
+      workerPromiseArray.push(wp);
     }
     const ret: TestcaseRet = {
-      total: 0,
-      failure: 0,
-      error: 0,
-      pass: 0,
-      ignore: 0,
-      duration: 0
+      total: 0, failure: 0, error: 0, pass: 0, ignore: 0, duration: 0
     };
-    Promise.all(workerPromiseArray).then(async (items: Array<TestcaseSummaryIF>) => {
-      let allItemList: ItItemIF[] = [];
-      Hypium.handleWorkerTestResult(ret, allItemList, items);
-      const retResult: TestcaseRet = {
-        total: 0,
-        failure: 0,
-        error: 0,
-        pass: 0,
-        ignore: 0,
-        duration: 0
-      };
-      Hypium.configWorkerItTestResult(retResult, allItemList);
-      Hypium.printWorkerTestResult(abilityDelegator, allItemList);
-      let endTime = SysTestKit.getRealTime();
-      const taskConsuming = endTime - startTime;
-      const message =
-        `\n${PrintTag.OHOS_REPORT_ALL_RESULT}: stream=Test run: runTimes: ${ret.total},total: ${retResult.total}, Failure: ${retResult.failure}, Error: ${retResult.error}, Pass: ${retResult.pass}, Ignore: ${retResult.ignore}` +
-        `\n${PrintTag.OHOS_REPORT_ALL_CODE}: ${retResult.failure > 0 || retResult.error > 0 ? -1 : 0}` +
-        `\n${PrintTag.OHOS_REPORT_ALL_STATUS}: taskconsuming=${taskConsuming > 0 ? taskConsuming : ret.duration}`;
-      abilityDelegator.printSync(message);
-      console.info(`${TAG}, [end] you worker test`);
-      abilityDelegator.finishTest('you worker test finished!!!', 0, () => { });
-    }).catch((e) => {
-      console.info(`${TAG}, [end] error you worker test, ${e}`);
-      abilityDelegator.finishTest('you worker test error finished!!!', 0, () => { });
-    }).finally(() => {
+    try {
+      const items: Array<TestcaseSummaryIF> =
+        await Promise.all(workerPromiseArray);
+      Hypium.processWorkerResults(
+        abilityDelegator, ret, items, startTime
+      );
+    } catch (e) {
+      console.info(`${TAG}, [end] error you worker test, ${e.message}`);
+      abilityDelegator.finishTest(
+        'you worker test error finished!!!', 0, () => { }
+      );
+    } finally {
       console.info(`${TAG}, all promise finally end`);
-    });
+    }
   }
 
-  static createEAWorkerPromise(i: int, testsuite: () => void, abilityDelegator: abilityDelegatorRegistry.AbilityDelegator,
-    abilityDelegatorArguments: abilityDelegatorRegistry.AbilityDelegatorArgs): Promise<TestcaseSummaryIF> {
-    const workerPromise: Promise<TestcaseSummaryIF> = new Promise<TestcaseSummaryIF>((resolve, reject) => {
-      let worker = new EAWorker(`EAWork_${i}`);
-      worker.start();
-      const currentCB = (msg: concurrency.Message) => {
-        let data = msg.getObject() as SendData;
-        let currentThreadName = data.currentThreadName;
-        hilog.info(domain, tag, 'receview data from ' + currentThreadName + " " + JSON.stringify(data))
-        worker.quit();
-        let flag: boolean = worker.isAlive();
-        resolve(data.summary);
-      }
-      let msgHandler = new concurrency.MessageHandler(currentCB, worker);
-      worker.postTask(() => {
-        let core = new Core();
-        core.msgHandle = msgHandler;
-        Core.instance!.set(core);
-        hilog.info(domain, tag, 'Run test in Worker ' + worker.getName())
-        // Calls hypiumSerialTest (the original hypiumTest body) directly, bypassing
-        // the executeMode dispatcher, so a -s executeMode worker setting on the args
-        // does not make each legacy worker re-dispatch into hypiumParallelTest and
-        // recurse / spawn nested EAWorkers indefinitely.
-        Hypium.hypiumSerialTest(abilityDelegator, abilityDelegatorArguments, testsuite);
-      })
-      worker.setUncaughtExceptionHandler((e: Error) => {
-        hilog.error(domain, tag, 'worker error: ' + JSON.stringify(e));
-        try {
-          worker.quit();
-        } catch (quitError) {
-          hilog.error(domain, tag, 'Failed to quit worker: ' + JSON.stringify(quitError));
-        }
-        reject(e);
+  static processWorkerResults(
+    abilityDelegator: abilityDelegatorRegistry.AbilityDelegator,
+    ret: TestcaseRet,
+    items: Array<TestcaseSummaryIF>,
+    startTime: number
+  ): void {
+    const allItemList: ItItemIF[] = [];
+    Hypium.handleWorkerTestResult(ret, allItemList, items);
+    const retResult: TestcaseRet = {
+      total: 0, failure: 0, error: 0, pass: 0, ignore: 0, duration: 0
+    };
+    Hypium.configWorkerItTestResult(retResult, allItemList);
+    Hypium.printWorkerTestResult(abilityDelegator, allItemList);
+    const endTime = SysTestKit.getRealTime();
+    const taskConsuming = endTime - startTime;
+    const message = Hypium.buildWorkerFinalMessage(
+      ret, retResult, taskConsuming
+    );
+    abilityDelegator.printSync(message);
+    console.info(`${TAG}, [end] you worker test`);
+    abilityDelegator.finishTest(
+      'you worker test finished!!!', 0, () => { }
+    );
+  }
+
+  static buildWorkerFinalMessage(
+    ret: TestcaseRet, retResult: TestcaseRet, taskConsuming: number
+  ): string {
+    const part1 = `\n${PrintTag.OHOS_REPORT_ALL_RESULT}: stream=Test run: ` +
+      `runTimes: ${ret.total},total: ${retResult.total}, ` +
+      `Failure: ${retResult.failure}, Error: ${retResult.error}, ` +
+      `Pass: ${retResult.pass}, Ignore: ${retResult.ignore}`;
+    const part2 = `\n${PrintTag.OHOS_REPORT_ALL_CODE}: ` +
+      `${retResult.failure > 0 || retResult.error > 0 ? -1 : 0}`;
+    const part3 = `\n${PrintTag.OHOS_REPORT_ALL_STATUS}: ` +
+      `taskconsuming=${taskConsuming > 0 ? taskConsuming : ret.duration}`;
+    return part1 + part2 + part3;
+  }
+
+  static createEAWorkerPromise(
+    i: int, testsuite: () => void,
+    abilityDelegator: abilityDelegatorRegistry.AbilityDelegator,
+    abilityDelegatorArguments: abilityDelegatorRegistry.AbilityDelegatorArgs
+  ): Promise<TestcaseSummaryIF> {
+    const workerPromise: Promise<TestcaseSummaryIF> =
+      new Promise<TestcaseSummaryIF>((resolve, reject) => {
+        const eaWorker = new EAWorker(`EAWork_${i}`);
+        eaWorker.start();
+        const currentCB = (msg: concurrency.Message) => {
+          const data = msg.getObject() as SendData;
+          const threadName = data.currentThreadName;
+          hilog.info(domain, tag, 'received data from ' + threadName);
+          resolve(data.summary);
+          eaWorker.quit();
+        };
+        const msgHandler = new concurrency.MessageHandler(currentCB, eaWorker);
+        eaWorker.postTask(() => {
+          const wCore = new Core();
+          wCore.msgHandle = msgHandler;
+          Core.instance!.set(wCore);
+          hilog.info(domain, tag, 'Run test in Worker ' + eaWorker.getName());
+          Hypium.hypiumSerialTest(
+            abilityDelegator, abilityDelegatorArguments, testsuite
+          );
+        });
+        eaWorker.setUncaughtExceptionHandler((e: Error) => {
+          hilog.error(domain, tag, 'worker error: ' + e.message);
+          reject(e);
+          try {
+            eaWorker.quit();
+          } catch (quitError) {
+            hilog.error(domain, tag, 'Failed to quit worker');
+          }
+        });
       });
-    });
     return workerPromise;
   }
 
-  static handleWorkerTestResult(ret: TestcaseRet, allItemList: Array<ItItemIF>, items: Array<TestcaseSummaryIF>): void {
+  static handleWorkerTestResult(
+    ret: TestcaseRet, allItemList: Array<ItItemIF>,
+    items: Array<TestcaseSummaryIF>
+  ): void {
     for (const item of items) {
       ret.total += item.total;
       ret.failure += item.failure;
@@ -877,21 +750,25 @@ export class Hypium {
     }
   }
 
-  static handleItResult(allItemList: Array<ItItemIF>, itItemList: Array<ItItemIF>): void {
+  static handleItResult(
+    allItemList: Array<ItItemIF>, itItemList: Array<ItItemIF>
+  ): void {
     for (const itItem of itItemList) {
       const description = itItem.description;
       const result = itItem.result;
-      const currentThreadName = itItem.currentThreadName;
-      const item = allItemList.find((it: ItItemIF) => (it.description === description));
+      const threadName = itItem.currentThreadName;
+      const item = allItemList.find(
+        (it: ItItemIF) => it.description === description
+      );
       if (item) {
         if (item.result === 0 || (item.result !== 0 && result === 0)) {
           item.result = result;
-          item.currentThreadName = currentThreadName;
+          item.currentThreadName = threadName;
         }
       } else {
-        let it: ItItemIF = {
+        const it: ItItemIF = {
           description: description,
-          currentThreadName: currentThreadName,
+          currentThreadName: threadName,
           result: result
         };
         allItemList.push(it);
@@ -899,7 +776,9 @@ export class Hypium {
     }
   }
 
-  static configWorkerItTestResult(retResult: TestcaseRet, allItemList: Array<ItItemIF>): void {
+  static configWorkerItTestResult(
+    retResult: TestcaseRet, allItemList: Array<ItItemIF>
+  ): void {
     for (const item of allItemList) {
       const description = item.description;
       const result = item.result;
@@ -917,7 +796,10 @@ export class Hypium {
     }
   }
 
-  static printWorkerTestResult(abilityDelegator: abilityDelegatorRegistry.AbilityDelegator, allItemList: Array<ItItemIF>): void {
+  static printWorkerTestResult(
+    abilityDelegator: abilityDelegatorRegistry.AbilityDelegator,
+    allItemList: Array<ItItemIF>
+  ): void {
     let index = 1;
     for (const itemValue of allItemList) {
       const description = itemValue.description;
