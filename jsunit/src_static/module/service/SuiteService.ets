@@ -637,6 +637,11 @@ class SuiteService {
     const nonParallelizableSuites = rootSuite.childSuites.filter((suite: StaticSuite) => {
       return nonParallelizableDescs.indexOf(suite.description) !== -1;
     });
+    const serialSpecs: StaticSpec[] = [];
+    for (const suite of nonParallelizableSuites) {
+      this.getAllChildSuiteNum(suite, serialSpecs);
+    }
+    specService.totalTest = serialSpecs.length;
     for (const suite of nonParallelizableSuites) {
       if (configService.isBreakOnError() && specService.getStatus()) {
         break;

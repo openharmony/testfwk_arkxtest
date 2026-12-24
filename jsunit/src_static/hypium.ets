@@ -379,6 +379,7 @@ export class Hypium {
   private static preemptDelegator: abilityDelegatorRegistry.AbilityDelegator | null = null;
   private static preemptArgs: abilityDelegatorRegistry.AbilityDelegatorArgs | null = null;
   private static preemptWorkerDone: boolean[] = [];
+  private static preemptPartialBuffer: ReportBufferEntryIF[][] = [];
 
   static async runPreemptiveWorkers(
     suiteDescs: string[], workerNum: number, testsuite: () => void,
@@ -396,6 +397,10 @@ export class Hypium {
     Hypium.preemptWorkerDone = [];
     for (let i = 0; i < actual; i++) {
       Hypium.preemptWorkerDone.push(false);
+    }
+    Hypium.preemptPartialBuffer = [];
+    for (let i = 0; i < actual; i++) {
+      Hypium.preemptPartialBuffer.push([]);
     }
     return new Promise<void>((resolve: (v: void | PromiseLike<void>) => void) => {
       Hypium.preemptOnComplete = () => {
@@ -432,8 +437,28 @@ export class Hypium {
   private static preemptLaunchSuite(
     eaWorker: EAWorker, workerIdx: number, suiteDesc: string
   ): void {
+    const idx: int = workerIdx.toInt();
     const cb = (msg: concurrency.Message) => {
-      Hypium.preemptResults.push(msg.getObject() as WorkerResultIF);
+      const data = msg.getObject() as WorkerResultIF;
+      if (data.isPartial === true) {
+        for (const entry of data.reportBuffer) {
+          Hypium.preemptPartialBuffer[idx].push(entry);
+        }
+        return;
+      }
+      const partials = Hypium.preemptPartialBuffer[idx];
+      if (partials.length > 0) {
+        const merged: ReportBufferEntryIF[] = [];
+        for (const entry of partials) {
+          merged.push(entry);
+        }
+        for (const entry of data.reportBuffer) {
+          merged.push(entry);
+        }
+        data.reportBuffer = merged;
+        Hypium.preemptPartialBuffer[idx] = [];
+      }
+      Hypium.preemptResults.push(data);
       Hypium.preemptTryAssignNext(eaWorker, workerIdx);
     };
     const msgHandler = new concurrency.MessageHandler(cb, eaWorker);
@@ -662,7 +687,7 @@ export class Hypium {
         return 8;
       }
       if (cpu > 8) {
-        console.info(`${TAG} abcdefg detectCpuCount: capped to 8`);
+        console.info(`${TAG} detectCpuCount: capped to 8`);
         return 8;
       }
       return cpu;

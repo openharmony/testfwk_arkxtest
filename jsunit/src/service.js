@@ -640,7 +640,12 @@ class SuiteService {
         const nonParallelizableSuites = rootSuite.childSuites.filter(
             suite => nonParallelizableDescs.indexOf(suite.description) !== -1
         );
-        console.info(`${TAG} runSerialPhase: ${nonParallelizableSuites.length} non-parallelizable suites`);
+        const serialSpecs = [];
+        for (const suite of nonParallelizableSuites) {
+            this.getAllChildSuiteNum(suite, serialSpecs);
+        }
+        specService.totalTest = serialSpecs.length;
+        console.info(`${TAG} runSerialPhase: ${nonParallelizableSuites.length} suites, ${serialSpecs.length} specs`);
         for (const suite of nonParallelizableSuites) {
             if (configService.isBreakOnError() && specService.getStatus()) {
                 console.info(`${TAG} runSerialPhase: breakOnError triggered, stopping`);

@@ -80,6 +80,7 @@ export interface WorkerResultIF {
   summary: TestcaseSummaryIF;
   reportBuffer: ReportBufferEntryIF[];
   assignedSuites: string[];
+  isPartial?: boolean;
 }
 
 export interface StaticServiceIF {

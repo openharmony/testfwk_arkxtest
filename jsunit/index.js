@@ -206,6 +206,7 @@ class Hypium {
     static preemptDelegator = null;
     static preemptArgs = null;
     static preemptWorkerDoneFlags = [];
+    static preemptPartialBuffer = {};
 
     static async runPreemptiveWorkers(
         suiteDescs, workerNum, testsuite,
@@ -219,6 +220,7 @@ class Hypium {
         Hypium.preemptArgs = abilityDelegatorArguments;
         const actual = Math.min(workerNum, suiteDescs.length);
         Hypium.preemptWorkerDoneFlags = new Array(actual).fill(false);
+        Hypium.preemptPartialBuffer = {};
         return new Promise((resolve) => {
             Hypium.preemptResolve = resolve;
             for (let i = 0; i < actual; i++) {
@@ -235,6 +237,19 @@ class Hypium {
         Hypium.preemptActive++;
         workerInstance.onmessage = function (e) {
             const data = e.data;
+            if (data.isPartial) {
+                if (!Hypium.preemptPartialBuffer[workerIdx]) {
+                    Hypium.preemptPartialBuffer[workerIdx] = [];
+                }
+                Hypium.preemptPartialBuffer[workerIdx] =
+                    Hypium.preemptPartialBuffer[workerIdx].concat(data.partialResults);
+                return;
+            }
+            const partials = Hypium.preemptPartialBuffer[workerIdx] || [];
+            if (partials.length > 0) {
+                data.reportBuffer = partials.concat(data.reportBuffer || []);
+                Hypium.preemptPartialBuffer[workerIdx] = [];
+            }
             Hypium.preemptResults.push(data);
             if (Hypium.preemptQueue.length > 0) {
                 const nextDesc = Hypium.preemptQueue.shift();
@@ -324,9 +339,7 @@ class Hypium {
      */
     static hypiumParallelWorkerTest(abilityDelegator, abilityDelegatorArguments, testsuite, workerPort, assignedSuites) {
         console.info(`${TAG}, hypiumParallelWorkerTest call, worker=${workerPort.name}, assigned=${JSON.stringify(assignedSuites)}`);
-        console.info(`${TAG}  hypiumParallelWorkerTest ENTER, worker=${workerPort.name}, assigned=${JSON.stringify(assignedSuites)}`);
         SysTestKit.workerPort = workerPort;
-
         const core = Core.getInstance();
         const expectExtend = new ExpectExtend({ 'id': 'extend' });
         const ohReport = new OhReport({
