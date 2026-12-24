@@ -262,16 +262,6 @@ function MockSetup(target: Object, propertyName: string | Symbol, descriptor: Ty
     const aboutToAppearOrigin = target.aboutToAppear;
     const setup = descriptor.value;
     target.aboutToAppear = function (...args: any[]) {
-        if (target.__Param) { // copy attributes and params of the original context
-            try {
-                const map = target.__Param as Map<string, unknown>;
-                for (const [key, val] of map) {
-                    this[key] = val; // 'this' refers to context of current function
-                }
-            } catch (e) {
-                throw new Error(`Mock setup param error: ${e}`);
-            }
-        }
 
         if (setup) { // apply the mock content
             try {
