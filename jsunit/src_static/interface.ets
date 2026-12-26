@@ -58,8 +58,8 @@ export interface SuiteOptions {
 }
 
 // Options for it(name, attr, fn, opt) signature.
-// parallelizable: true marks the spec as parallelizable (participates in concurrent pool);
-// false (default) marks it as serial (only effective when executeMode is 'parallel').
+// parallelizable: false marks the spec as serial (only effective when executeMode is 'parallel').
+// true (default) marks it as parallelizable (participates in concurrent pool).
 export interface ItOptions {
   timeout?: number;
   tag?: string;

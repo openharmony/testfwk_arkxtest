@@ -78,8 +78,10 @@ class SuiteService {
         if (func !== undefined && func !== null) {
           options = optionsOrFunc as SuiteOptions;
           callback = func as () => void;
-        } else {
+        } else if (typeof optionsOrFunc === 'function') {
           callback = optionsOrFunc as () => void;
+        } else {
+          options = optionsOrFunc as SuiteOptions;
         }
         if (
           this.suitesStack.some((suite: StaticSuite) => {

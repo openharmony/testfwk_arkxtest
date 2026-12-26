@@ -380,6 +380,7 @@ export class Hypium {
   private static preemptArgs: abilityDelegatorRegistry.AbilityDelegatorArgs | null = null;
   private static preemptWorkerDone: boolean[] = [];
   private static preemptPartialBuffer: ReportBufferEntryIF[][] = [];
+  private static preemptWorkerSuite: string[] = [];
 
   static async runPreemptiveWorkers(
     suiteDescs: string[], workerNum: number, testsuite: () => void,
@@ -401,6 +402,10 @@ export class Hypium {
     Hypium.preemptPartialBuffer = [];
     for (let i = 0; i < actual; i++) {
       Hypium.preemptPartialBuffer.push([]);
+    }
+    Hypium.preemptWorkerSuite = [];
+    for (let i = 0; i < actual; i++) {
+      Hypium.preemptWorkerSuite.push('');
     }
     return new Promise<void>((resolve: (v: void | PromiseLike<void>) => void) => {
       Hypium.preemptOnComplete = () => {
@@ -434,10 +439,33 @@ export class Hypium {
     }
   }
 
+  // Synthesize error result for a crashed worker's assigned suite.
+  static synthCrashResult(workerIdx: number, workerName: string): void {
+    const idx: int = workerIdx.toInt();
+    const suiteDesc: string = Hypium.preemptWorkerSuite[idx];
+    if (suiteDesc === '') {
+      return;
+    }
+    Hypium.preemptWorkerSuite[idx] = '';
+    hilog.error(domain, tag, `synthCrashResult: suite "${suiteDesc}" lost (worker ${workerName} crash)`);
+    const sendData: WorkerResultIF = {
+      currentThreadName: workerName,
+      summary: {
+        total: 0, failure: 0, error: 1,
+        pass: 0, ignore: 0, duration: 0,
+        itItemList: []
+      },
+      reportBuffer: [],
+      assignedSuites: [suiteDesc]
+    };
+    Hypium.preemptResults.push(sendData);
+  }
+
   private static preemptLaunchSuite(
     eaWorker: EAWorker, workerIdx: number, suiteDesc: string
   ): void {
     const idx: int = workerIdx.toInt();
+    Hypium.preemptWorkerSuite[idx] = suiteDesc;
     const cb = (msg: concurrency.Message) => {
       const data = msg.getObject() as WorkerResultIF;
       if (data.isPartial === true) {
@@ -446,6 +474,7 @@ export class Hypium {
         }
         return;
       }
+      Hypium.preemptWorkerSuite[idx] = '';
       const partials = Hypium.preemptPartialBuffer[idx];
       if (partials.length > 0) {
         const merged: ReportBufferEntryIF[] = [];
@@ -482,6 +511,7 @@ export class Hypium {
       Hypium.preemptActive++;
       eaWorker.setUncaughtExceptionHandler((e: Error) => {
         hilog.error(domain, tag, 'EAWorker crash: ' + e.message);
+        Hypium.synthCrashResult(i, `parallel_${i}`);
         Hypium.markWorkerDone(i);
       });
       Hypium.preemptTryAssignNext(eaWorker, i);

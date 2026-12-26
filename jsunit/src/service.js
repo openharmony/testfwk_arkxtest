@@ -1083,15 +1083,14 @@ SuiteService.Suite = class {
 
         suiteService.setCurrentRunningSuite(this);
         suiteService.suitesStack.push(this);
-        const hasContent = this.specs.length > 0 || this.childSuites.length > 0;
-        if (this.description !== '' && hasContent) {
+        if (this.description !== '') {
             suiteService.setCurrentRunningSuiteDesc(suiteService.getRootSuite(), this, '');
             await coreContext.fireEvents('suite', 'suiteStart', this);
         }
 
         await this.runSuiteHooksAndBody(coreContext, suiteService, specService);
 
-        if (this.description !== '' && hasContent) {
+        if (this.description !== '') {
             suiteService.setCurrentRunningSuite(this);
             suiteService.setCurrentRunningSuiteDesc(suiteService.getRootSuite(), this, '');
             await coreContext.fireEvents('suite', 'suiteDone', this);
@@ -1192,13 +1191,12 @@ class SpecService {
     shouldSkipItForWorkerMode(desc, configService, suiteService) {
         // Worker parallel mode: skip it registration outside assignedSuites (not counted, not executed)
         if (configService.parallel.executeMode === 'parallel' && configService.parallel.assignedSuites && configService.parallel.assignedSuites.length > 0) {
-            const currentSuiteDesc = suiteService.getCurrentRunningSuite().description;
-            if (configService.parallel.assignedSuites.indexOf(currentSuiteDesc) === -1) {
-                console.info(`${TAG}worker mode: skip it ${desc} (suite ${currentSuiteDesc} not assigned)`);
-                console.info(`${TAG}  it SKIP "${desc}" (suite "${currentSuiteDesc}" not in assignedSuites)`);
+            const stack = suiteService.suitesStack;
+            const topLevelDesc = stack.length > 1 ? stack[1].description : stack[0].description;
+            if (configService.parallel.assignedSuites.indexOf(topLevelDesc) === -1) {
+                console.info(`${TAG}worker mode: skip it ${desc} (top-level suite ${topLevelDesc} not assigned)`);
                 return true;
             }
-            console.info(`${TAG}  it REGISTER "${desc}" (suite "${currentSuiteDesc}" assigned)`);
         }
         return false;
     }

@@ -434,15 +434,14 @@ class StaticSuite {
 
     suiteService.setCurrentRunningSuite(this);
     suiteService.suitesStack.push(this);
-    const hasContent = this.specs.length > 0 || this.childSuites.length > 0;
-    if (this.description !== '' && hasContent) {
+    if (this.description !== '') {
       suiteService.setCurrentRunningSuiteDesc(suiteService.getRootSuite(), this, '');
       await coreContext.fireEvents('suite', 'suiteStart');
     }
 
     await this.runSuiteHooks(coreContext, specService, suiteService);
 
-    if (this.description !== '' && hasContent) {
+    if (this.description !== '') {
       suiteService.setCurrentRunningSuite(this);
       suiteService.setCurrentRunningSuiteDesc(suiteService.getRootSuite(), this, '');
       await coreContext.fireEvents('suite', 'suiteDone');

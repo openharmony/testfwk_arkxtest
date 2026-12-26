@@ -173,7 +173,6 @@ class Hypium {
             await core.fireEvents('task', 'taskStart');
             await suiteService.runSerialPhase(suiteService.rootSuite, core);
             await core.fireEvents('task', 'taskDone');
-            abilityDelegator.finishTest('your test finished!!!', 0, () => { });
             return;
         }
         await core.fireEvents('task', 'taskStart');
@@ -207,6 +206,7 @@ class Hypium {
     static preemptArgs = null;
     static preemptWorkerDoneFlags = [];
     static preemptPartialBuffer = {};
+    static preemptWorkerSuite = [];
 
     static async runPreemptiveWorkers(
         suiteDescs, workerNum, testsuite,
@@ -221,6 +221,7 @@ class Hypium {
         const actual = Math.min(workerNum, suiteDescs.length);
         Hypium.preemptWorkerDoneFlags = new Array(actual).fill(false);
         Hypium.preemptPartialBuffer = {};
+        Hypium.preemptWorkerSuite = new Array(actual).fill(null);
         return new Promise((resolve) => {
             Hypium.preemptResolve = resolve;
             for (let i = 0; i < actual; i++) {
@@ -245,6 +246,7 @@ class Hypium {
                     Hypium.preemptPartialBuffer[workerIdx].concat(data.partialResults);
                 return;
             }
+            Hypium.preemptWorkerSuite[workerIdx] = null;
             const partials = Hypium.preemptPartialBuffer[workerIdx] || [];
             if (partials.length > 0) {
                 data.reportBuffer = partials.concat(data.reportBuffer || []);
@@ -253,6 +255,7 @@ class Hypium {
             Hypium.preemptResults.push(data);
             if (Hypium.preemptQueue.length > 0) {
                 const nextDesc = Hypium.preemptQueue.shift();
+                Hypium.preemptWorkerSuite[workerIdx] = nextDesc;
                 Hypium.assignSuiteToWorker(workerInstance, workerName, nextDesc);
             } else {
                 workerInstance.terminate();
@@ -261,10 +264,12 @@ class Hypium {
         };
         workerInstance.onerror = function (e) {
             console.error(`${TAG}, Worker ${workerName} crash: ${JSON.stringify(e)}`);
+            Hypium.synthCrashResult(workerIdx, workerName);
             workerInstance.terminate();
             Hypium.markWorkerDone(workerIdx);
         };
         const firstDesc = Hypium.preemptQueue.shift();
+        Hypium.preemptWorkerSuite[workerIdx] = firstDesc;
         Hypium.assignSuiteToWorker(workerInstance, workerName, firstDesc);
     }
 
@@ -289,6 +294,25 @@ class Hypium {
                 resolve();
             }
         }
+    }
+
+    static synthCrashResult(workerIdx, workerName) {
+        const suiteDesc = Hypium.preemptWorkerSuite[workerIdx];
+        if (!suiteDesc) {
+            return;
+        }
+        Hypium.preemptWorkerSuite[workerIdx] = null;
+        console.error(`${TAG} synthCrashResult: suite "${suiteDesc}" lost (worker ${workerName} crash)`);
+        Hypium.preemptResults.push({
+            currentThreadName: workerName,
+            summary: {
+                total: 0, failure: 0, error: 1,
+                pass: 0, ignore: 0, duration: 0,
+                itItemList: []
+            },
+            reportBuffer: [],
+            assignedSuites: [suiteDesc]
+        });
     }
 
     /**

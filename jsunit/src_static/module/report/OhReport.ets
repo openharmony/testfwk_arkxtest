@@ -95,7 +95,8 @@ class OhReport {
         currentThreadName: this.currentThreadName,
         summary: { total: 0, failure: 0, error: 0, pass: 0, ignore: 0, duration: 0, itItemList: [] },
         reportBuffer: flushBatch,
-        assignedSuites: []
+        assignedSuites: [],
+        isPartial: true
       };
       const msg = new concurrency.Message(1, sendData as Object, this.msgHandle as concurrency.MessageHandler);
       msg.sendToTarget();

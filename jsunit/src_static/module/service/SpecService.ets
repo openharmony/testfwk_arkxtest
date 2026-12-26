@@ -94,8 +94,9 @@ class SpecService {
         // Worker parallel mode: skip it registration outside assignedSuites.
         if (cService.parallel.executeMode === 'parallel' && cService.parallel.assignedSuites !== null &&
           (cService.parallel.assignedSuites as string[]).length > 0) {
-          const currentSuiteDesc = sService.getCurrentRunningSuite().description;
-          if ((cService.parallel.assignedSuites as string[]).indexOf(currentSuiteDesc) === -1) {
+          const stack = sService.suitesStack;
+          const topLevelDesc = stack.length > 1 ? stack[1].description : stack[0].description;
+          if ((cService.parallel.assignedSuites as string[]).indexOf(topLevelDesc) === -1) {
             return;
           }
         }
