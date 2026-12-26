@@ -207,6 +207,7 @@ class Hypium {
     static preemptWorkerDoneFlags = [];
     static preemptPartialBuffer = {};
     static preemptWorkerSuite = [];
+    static preemptResolve = null;
 
     static async runPreemptiveWorkers(
         suiteDescs, workerNum, testsuite,

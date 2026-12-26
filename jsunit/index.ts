@@ -40,8 +40,8 @@ export declare namespace xit {
 // Options for the new it(name, attr, fn, opt) signature.
 //   timeout: override default timeout for this spec.
 //   tag: tag for filtering.
-//   parallelizable: true marks the spec as parallelizable (participates in concurrent pool);
-//   false (default) marks it as serial (only effective when executeMode is 'parallel').
+//   parallelizable: false marks the spec as serial (only effective when executeMode is 'parallel').
+//   true (default) marks it as parallelizable (participates in concurrent pool).
 export interface ItOptions {
     timeout?: number;
     tag?: string;
