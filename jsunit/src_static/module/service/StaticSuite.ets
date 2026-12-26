@@ -187,6 +187,9 @@ class StaticSuite {
     console.error(`${TAG}stack end`);
     if (e instanceof AssertException) {
       specItem.fail = e;
+      if (e.expectMsg !== '') {
+        specItem.expectMsg = e.expectMsg;
+      }
     } else if (e instanceof SkipError) {
       specItem.isSkip = true;
       specItem.skipReason = e.message;
@@ -499,11 +502,14 @@ class StaticSuite {
     const configService = cService as ConfigService;
     const specService = spService as SpecService;
     const rawAssigned = configService.parallel.assignedSuites;
-    const assignedSuites: string[] = rawAssigned !== null ? rawAssigned : [];
+    const assignedSuites: int[] = rawAssigned !== null ? rawAssigned : [];
 
-    const filteredSuites = this.childSuites.filter((suite: StaticSuite) => {
-      return assignedSuites.indexOf(suite.description) !== -1;
-    });
+    const filteredSuites: StaticSuite[] = [];
+    for (let i: int = 0; i < this.childSuites.length; i++) {
+      if (assignedSuites.indexOf(i) !== -1) {
+        filteredSuites.push(this.childSuites[i]);
+      }
+    }
 
     for (const suite of filteredSuites) {
       if (configService.isBreakOnError() && specService.getStatus()) {

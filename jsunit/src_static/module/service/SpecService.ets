@@ -93,10 +93,11 @@ class SpecService {
         const cService = configService as ConfigService;
         // Worker parallel mode: skip it registration outside assignedSuites.
         if (cService.parallel.executeMode === 'parallel' && cService.parallel.assignedSuites !== null &&
-          (cService.parallel.assignedSuites as string[]).length > 0) {
+          (cService.parallel.assignedSuites as int[]).length > 0) {
           const stack = sService.suitesStack;
-          const topLevelDesc = stack.length > 1 ? stack[1].description : stack[0].description;
-          if ((cService.parallel.assignedSuites as string[]).indexOf(topLevelDesc) === -1) {
+          const topLevelSuite = stack.length > 1 ? stack[1] : stack[0];
+          const topLevelIdx: int = sService.rootSuite.childSuites.indexOf(topLevelSuite);
+          if ((cService.parallel.assignedSuites as int[]).indexOf(topLevelIdx) === -1) {
             return;
           }
         }
@@ -114,6 +115,13 @@ class SpecService {
           timeout = opt.timeout;
           tag = opt.tag;
           isParallelizable = opt.parallelizable !== false;
+        }
+        // Downward propagation: ancestor suite parallelizable:false forces spec serial.
+        for (const openSuite of sService.suitesStack) {
+          if (openSuite.isParallelizable === false) {
+            isParallelizable = false;
+            break;
+          }
         }
         let isFilter = new NestFilter().filterNestName(
           sService.targetSuiteArray,

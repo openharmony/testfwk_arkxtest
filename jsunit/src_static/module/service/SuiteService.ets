@@ -407,11 +407,15 @@ class SuiteService {
         // In worker mode with assignedSuites, only count suites assigned to this worker.
         let childrenSuite = rootSuite.childSuites as Array<StaticSuite>;
         if (configS.parallel.executeMode === 'parallel' && configS.parallel.assignedSuites !== null &&
-          (configS.parallel.assignedSuites as string[]).length > 0) {
-          const assigned = configS.parallel.assignedSuites as string[];
-          childrenSuite = (rootSuite.childSuites as Array<StaticSuite>).filter((suite: StaticSuite) => {
-            return assigned.indexOf(suite.description) !== -1;
-          });
+          (configS.parallel.assignedSuites as int[]).length > 0) {
+          const assigned = configS.parallel.assignedSuites as int[];
+          const filtered: StaticSuite[] = [];
+          for (let i: int = 0; i < rootSuite.childSuites.length; i++) {
+            if (assigned.indexOf(i) !== -1) {
+              filtered.push(rootSuite.childSuites[i]);
+            }
+          }
+          childrenSuite = filtered as Array<StaticSuite>;
         }
         for (const suiteItem of childrenSuite) {
           this.traversalResults(suiteItem, obj, isBreaKOnError);
@@ -603,7 +607,7 @@ class SuiteService {
     }
   }
 
-  // Get all top-level suite description names (for main thread suite discovery / distribution).
+  // Get all top-level suite description names (for logging).
   getAllTopLevelSuiteDescs(): string[] {
     const result: string[] = [];
     for (const suite of this.rootSuite.childSuites) {
@@ -614,15 +618,26 @@ class SuiteService {
     return result;
   }
 
+  // Get all top-level suite indices (for parallel distribution — index-based).
+  getAllTopLevelSuiteIndices(): int[] {
+    const result: int[] = [];
+    for (let i = 0; i < this.rootSuite.childSuites.length; i++) {
+      if (this.rootSuite.childSuites[i].description !== '') {
+        result.push(i);
+      }
+    }
+    return result;
+  }
+
   // Collect top-level non-parallelizable describes.
   // Only checks the top-level suite's own isParallelizable flag.
   // Child suites' parallelizable:false only affects their own specs,
   // does NOT pull the parent into the serial segment.
-  collectTopLevelNonParallelizableSuites(rootSuite: StaticSuite, configService: ConfigService): string[] {
-    const nonParallelizableTopLevel: string[] = [];
-    for (const suite of rootSuite.childSuites) {
-      if (suite.isParallelizable === false) {
-        nonParallelizableTopLevel.push(suite.description);
+  collectTopLevelNonParallelizableSuites(rootSuite: StaticSuite, configService: ConfigService): int[] {
+    const nonParallelizableTopLevel: int[] = [];
+    for (let i = 0; i < rootSuite.childSuites.length; i++) {
+      if (rootSuite.childSuites[i].isParallelizable === false) {
+        nonParallelizableTopLevel.push(i);
       }
     }
     return nonParallelizableTopLevel;
@@ -635,15 +650,19 @@ class SuiteService {
     if (configService === null || specService === null) {
       return;
     }
-    const nonParallelizableDescs = this.collectTopLevelNonParallelizableSuites(rootSuite, configService);
-    const nonParallelizableSuites = rootSuite.childSuites.filter((suite: StaticSuite) => {
-      return nonParallelizableDescs.indexOf(suite.description) !== -1;
-    });
+    const nonParallelizableIndices = this.collectTopLevelNonParallelizableSuites(rootSuite, configService);
+    const nonParallelizableSuites: StaticSuite[] = [];
+    for (let i: int = 0; i < rootSuite.childSuites.length; i++) {
+      if (nonParallelizableIndices.indexOf(i) !== -1) {
+        nonParallelizableSuites.push(rootSuite.childSuites[i]);
+      }
+    }
     const serialSpecs: StaticSpec[] = [];
     for (const suite of nonParallelizableSuites) {
       this.getAllChildSuiteNum(suite, serialSpecs);
     }
-    specService.totalTest = serialSpecs.length;
+    // totalTest is set by the caller (hypiumParallelTest) to the global spec count,
+    // do not override it here with serial-only count.
     for (const suite of nonParallelizableSuites) {
       if (configService.isBreakOnError() && specService.getStatus()) {
         break;

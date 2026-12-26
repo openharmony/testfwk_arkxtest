@@ -35,6 +35,7 @@ import { ExpectService } from './module/service/ExpectService';
 import { SuiteService } from './module/service/SuiteService';
 import { StaticSuite } from './module/service/StaticSuite';
 import { StaticSpec } from './module/service/StaticSpec';
+import { SpecService } from './module/service/SpecService';
 
 let domain: int = 0x0000;
 let tag: string = 'testTag';
@@ -208,9 +209,12 @@ export class Hypium {
     let executeMode: string = 'serial';
     if (abilityDelegatorArguments !== null) {
       const params = abilityDelegatorArguments.parameters;
-      const mode = params['-s executeMode'];
-      if (mode !== undefined && mode !== null) {
-        executeMode = mode;
+      const modeWithPrefix = params['-s executeMode'];
+      const modeNoPrefix = params['executeMode'];
+      if (modeWithPrefix !== undefined && modeWithPrefix !== null) {
+        executeMode = modeWithPrefix;
+      } else if (modeNoPrefix !== undefined && modeNoPrefix !== null) {
+        executeMode = modeNoPrefix;
       }
     }
     console.info(`${TAG} hypiumTest: detected mode=${executeMode}`);
@@ -310,13 +314,20 @@ export class Hypium {
     }
     const suiteService = ss as SuiteService;
     const allSuiteDescs = suiteService.getAllTopLevelSuiteDescs();
-    const nonParallelizableDescs = suiteService.collectTopLevelNonParallelizableSuites(
+    const allSuiteIndices = suiteService.getAllTopLevelSuiteIndices();
+    const nonParallelizableIndices = suiteService.collectTopLevelNonParallelizableSuites(
       suiteService.rootSuite, configService);
-    const parallelSuiteDescs = allSuiteDescs.filter((desc: string) => nonParallelizableDescs.indexOf(desc) === -1);
-    console.info(`${TAG}, discovered ${allSuiteDescs.length} top-level suites, ` +
-      `parallel=${parallelSuiteDescs.length}, nonParallelizable=${nonParallelizableDescs.length}`);
+    const parallelSuiteIndices: int[] = [];
+    for (let i: int = 0; i < allSuiteIndices.length; i++) {
+      const idx: int = allSuiteIndices[i];
+      if (nonParallelizableIndices.indexOf(idx) === -1) {
+        parallelSuiteIndices.push(idx);
+      }
+    }
+    console.info(`${TAG}, discovered ${allSuiteIndices.length} top-level suites, ` +
+      `parallel=${parallelSuiteIndices.length}, nonParallelizable=${nonParallelizableIndices.length}`);
 
-    if (allSuiteDescs.length === 0) {
+    if (allSuiteIndices.length === 0) {
       abilityDelegator.finishTest('your test finished!!!', 0, () => { });
       return;
     }
@@ -327,9 +338,10 @@ export class Hypium {
 
     // Preemptive Worker distribution: workers pull suites from a queue.
     const allResults: WorkerResultIF[] = [];
-    if (parallelSuiteDescs.length > 0) {
+    Hypium.preemptSuiteService = suiteService;
+    if (parallelSuiteIndices.length > 0) {
       await Hypium.runPreemptiveWorkers(
-        parallelSuiteDescs, wn, testsuite,
+        parallelSuiteIndices, wn, testsuite,
         abilityDelegator, abilityDelegatorArguments, allResults
       );
     }
@@ -337,21 +349,31 @@ export class Hypium {
     // Sync worker it-item results onto main-thread spec objects.
     Hypium.applyWorkerResultsToSuite(suiteService, allResults);
 
-    // Replay buffered reports in order.
-    await Hypium.replayBufferedReports(abilityDelegator, allResults);
+    // Compute total spec count for global numtests.
+    const totalSpecCount: int = Hypium.countAllSpecs(suiteService);
+
+    // Replay with global current renumbering and unified numtests.
+    const replayedCount: int = await Hypium.replayBufferedReports(
+      abilityDelegator, allResults, totalSpecCount
+    );
 
     // Main thread runs non-parallelizable describes serially.
-    if (nonParallelizableDescs.length > 0) {
+    if (nonParallelizableIndices.length > 0) {
       ohReport.setParallelMode(false);
+      ohReport.index = replayedCount;
+      const spService = core.getDefaultService('spec');
+      if (spService !== null) {
+        (spService as SpecService).totalTest = totalSpecCount;
+      }
       await suiteService.runSerialPhase(suiteService.rootSuite, core);
     }
 
     // Aggregate final summary.
     const finalSummary = Hypium.aggregateParallelSummary(allResults);
-    if (nonParallelizableDescs.length > 0) {
+    if (nonParallelizableIndices.length > 0) {
       const origAssigned = configService.parallel.assignedSuites;
       const origExecuteMode = configService.parallel.executeMode;
-      configService.parallel.assignedSuites = nonParallelizableDescs;
+      configService.parallel.assignedSuites = nonParallelizableIndices;
       configService.parallel.executeMode = 'parallel';
       const nonPSummary = suiteService.getSummary();
       configService.parallel.assignedSuites = origAssigned;
@@ -371,7 +393,7 @@ export class Hypium {
   }
 
   // Preemptive Worker scheduling state — class-level to avoid nested functions.
-  private static preemptQueue: string[] = [];
+  private static preemptQueue: int[] = [];
   private static preemptActive: number = 0;
   private static preemptOnComplete: () => void = () => {};
   private static preemptResults: WorkerResultIF[] = [];
@@ -381,20 +403,21 @@ export class Hypium {
   private static preemptWorkerDone: boolean[] = [];
   private static preemptPartialBuffer: ReportBufferEntryIF[][] = [];
   private static preemptWorkerSuite: string[] = [];
+  private static preemptSuiteService: SuiteService | null = null;
 
   static async runPreemptiveWorkers(
-    suiteDescs: string[], workerNum: number, testsuite: () => void,
+    suiteIndices: int[], workerNum: number, testsuite: () => void,
     abilityDelegator: abilityDelegatorRegistry.AbilityDelegator,
     abilityDelegatorArguments: abilityDelegatorRegistry.AbilityDelegatorArgs,
     allResults: WorkerResultIF[]
   ): Promise<void> {
-    Hypium.preemptQueue = [...suiteDescs];
+    Hypium.preemptQueue = [...suiteIndices];
     Hypium.preemptActive = 0;
     Hypium.preemptResults = allResults;
     Hypium.preemptTestsuite = testsuite;
     Hypium.preemptDelegator = abilityDelegator;
     Hypium.preemptArgs = abilityDelegatorArguments;
-    const actual: number = Math.min(workerNum, suiteDescs.length);
+    const actual: number = Math.min(workerNum, suiteIndices.length.toInt());
     Hypium.preemptWorkerDone = [];
     for (let i = 0; i < actual; i++) {
       Hypium.preemptWorkerDone.push(false);
@@ -411,14 +434,14 @@ export class Hypium {
       Hypium.preemptOnComplete = () => {
         resolve(undefined);
       };
-      Hypium.spawnPreemptiveWorkers(workerNum, suiteDescs.length);
+      Hypium.spawnPreemptiveWorkers(workerNum, suiteIndices.length.toInt());
     });
   }
 
   private static preemptTryAssignNext(eaWorker: EAWorker, workerIdx: number): void {
     if (Hypium.preemptQueue.length > 0) {
-      const desc = Hypium.preemptQueue.shift() as string;
-      Hypium.preemptLaunchSuite(eaWorker, workerIdx, desc);
+      const suiteIdx = Hypium.preemptQueue.shift() as int;
+      Hypium.preemptLaunchSuite(eaWorker, workerIdx, suiteIdx);
     } else {
       Hypium.markWorkerDone(workerIdx);
       try { eaWorker.quit(); } catch (e) { }
@@ -442,30 +465,73 @@ export class Hypium {
   // Synthesize error result for a crashed worker's assigned suite.
   static synthCrashResult(workerIdx: number, workerName: string): void {
     const idx: int = workerIdx.toInt();
-    const suiteDesc: string = Hypium.preemptWorkerSuite[idx];
-    if (suiteDesc === '') {
+    const suiteIdxStr: string = Hypium.preemptWorkerSuite[idx];
+    if (suiteIdxStr === '') {
       return;
     }
     Hypium.preemptWorkerSuite[idx] = '';
-    hilog.error(domain, tag, `synthCrashResult: suite "${suiteDesc}" lost (worker ${workerName} crash)`);
-    const sendData: WorkerResultIF = {
+    const suiteService = Hypium.preemptSuiteService;
+    if (suiteService === null) {
+      return;
+    }
+    const suiteIdx: int = parseInt(suiteIdxStr, 10).toInt();
+    const rootSuite = suiteService.rootSuite;
+    if (suiteIdx < 0 || suiteIdx >= rootSuite.childSuites.length.toInt()) {
+      return;
+    }
+    const targetSuite = rootSuite.childSuites[suiteIdx];
+    const suiteDesc = targetSuite.description;
+    hilog.error(domain, tag, `synthCrashResult: suite "${suiteDesc}" (index ${suiteIdx}) lost (worker ${workerName} crash)`);
+    const specs: StaticSpec[] = [];
+    suiteService.getAllChildSuiteNum(targetSuite, specs);
+    const crashData = Hypium.synthCrashSpecs(specs, suiteDesc, suiteIdx, workerName);
+    Hypium.preemptResults.push(crashData);
+  }
+
+  // Build WorkerResultIF with error entries for each spec in crashed suite.
+  private static synthCrashSpecs(
+    specs: StaticSpec[], suiteDesc: string, suiteIdx: int, workerName: string
+  ): WorkerResultIF {
+    const itItemList: ItItemIF[] = [];
+    const reportBuffer: ReportBufferEntryIF[] = [];
+    for (let i = 0; i < specs.length; i++) {
+      const spec = specs[i];
+      itItemList.push({
+        description: suiteDesc + '#' + spec.description,
+        currentThreadName: workerName,
+        result: -1
+      });
+      let msg = `\n${PrintTag.OHOS_REPORT_STATUS}: class=${suiteDesc}`;
+      msg += `\n${PrintTag.OHOS_REPORT_STATUS}: current=${i + 1}`;
+      msg += `\n${PrintTag.OHOS_REPORT_STATUS}: id=JS`;
+      msg += `\n${PrintTag.OHOS_REPORT_STATUS}: numtests=${specs.length}`;
+      msg += `\n${PrintTag.OHOS_REPORT_STATUS}: stream=Worker crashed (${workerName}), suite "${suiteDesc}" lost`;
+      msg += `\n${PrintTag.OHOS_REPORT_STATUS}: test=${spec.description}`;
+      msg += `\n${PrintTag.OHOS_REPORT_STATUS_CODE}: -1`;
+      msg += `\n${PrintTag.OHOS_REPORT_STATUS}: consuming=0`;
+      reportBuffer.push({
+        type: 'specDone',
+        suiteDesc: suiteDesc,
+        messages: [msg]
+      });
+    }
+    return {
       currentThreadName: workerName,
       summary: {
-        total: 0, failure: 0, error: 1,
+        total: specs.length, failure: 0, error: specs.length,
         pass: 0, ignore: 0, duration: 0,
-        itItemList: []
+        itItemList: itItemList
       },
-      reportBuffer: [],
-      assignedSuites: [suiteDesc]
-    };
-    Hypium.preemptResults.push(sendData);
+      reportBuffer: reportBuffer,
+      assignedSuites: [suiteIdx] as int[]
+    } as WorkerResultIF;
   }
 
   private static preemptLaunchSuite(
-    eaWorker: EAWorker, workerIdx: number, suiteDesc: string
+    eaWorker: EAWorker, workerIdx: number, suiteIdx: int
   ): void {
     const idx: int = workerIdx.toInt();
-    Hypium.preemptWorkerSuite[idx] = suiteDesc;
+    Hypium.preemptWorkerSuite[idx] = String(suiteIdx);
     const cb = (msg: concurrency.Message) => {
       const data = msg.getObject() as WorkerResultIF;
       if (data.isPartial === true) {
@@ -498,7 +564,8 @@ export class Hypium {
       const wCore = new Core();
       wCore.msgHandle = msgHandler;
       Core.instance!.set(wCore);
-      Hypium.hypiumParallelWorkerTest(dlg, args, ts, [suiteDesc]);
+      const suiteIdxArr: int[] = [suiteIdx];
+      Hypium.hypiumParallelWorkerTest(dlg, args, ts, suiteIdxArr);
     });
   }
 
@@ -527,7 +594,7 @@ export class Hypium {
     abilityDelegator: abilityDelegatorRegistry.AbilityDelegator,
     abilityDelegatorArguments: abilityDelegatorRegistry.AbilityDelegatorArgs,
     testsuite: () => void,
-    assignedSuites: string[]
+    assignedSuites: int[]
   ): void {
     const core = Core.getInstance();
     const expectExtend = new ExpectExtend({ id: 'extend' });
@@ -592,28 +659,88 @@ export class Hypium {
     abilityDelegator.finishTest('your test finished!!!', 0, () => { });
   }
 
-  // Replay all workers' buffered reports to the delegator (skipping taskDone entries).
+  static countAllSpecs(suiteService: SuiteService): int {
+    const allSpecs: StaticSpec[] = [];
+    suiteService.getAllChildSuiteNum(suiteService.rootSuite, allSpecs);
+    return allSpecs.length;
+  }
+
+  // Replay all workers' buffered reports with global current renumbering.
   static async replayBufferedReports(
     abilityDelegator: abilityDelegatorRegistry.AbilityDelegator,
-    allResults: WorkerResultIF[]
-  ): Promise<void> {
+    allResults: WorkerResultIF[],
+    totalSpecCount: int
+  ): Promise<int> {
+    let globalCurrent: int = 0;
     for (const result of allResults) {
       const reportBuffer = result.reportBuffer;
       for (const entry of reportBuffer) {
         if (entry.type === 'taskDone') {
           continue;
         }
+        if (entry.type === 'specStart') {
+          globalCurrent++;
+        }
         for (const msg of entry.messages) {
-          abilityDelegator.printSync(msg);
+          const updated: string = Hypium.renumberReportMessage(
+            msg, globalCurrent, totalSpecCount
+          );
+          abilityDelegator.printSync(updated);
         }
       }
     }
+    return globalCurrent;
+  }
+
+  // Replace current=N and numtests=N in a report message with global values.
+  private static renumberReportMessage(
+    msg: string, globalCurrent: int, totalSpecCount: int
+  ): string {
+    let updated: string = Hypium.replaceNumberField(
+      msg, 'current=', globalCurrent.toString()
+    );
+    updated = Hypium.replaceNumberField(
+      updated, 'numtests=', totalSpecCount.toString()
+    );
+    return updated;
+  }
+
+  // Replace "field=N" with "field=newValue" using string search (no regex).
+  private static replaceNumberField(
+    text: string, field: string, newValue: string
+  ): string {
+    const idx: int = text.indexOf(field);
+    if (idx < 0) {
+      return text;
+    }
+    const startScan: int = idx + field.length;
+    const endLine: int = text.indexOf('\n', startScan);
+    const stopScan: int = endLine >= 0 ? endLine : text.length;
+    let oldNum: string = '';
+    for (let i: int = startScan; i < stopScan; i++) {
+      const ch: string = text[i];
+      if (ch >= '0' && ch <= '9') {
+        oldNum += ch;
+      } else {
+        break;
+      }
+    }
+    if (oldNum.length === 0) {
+      return text;
+    }
+    return text.replace(field + oldNum, field + newValue);
   }
 
   // Write worker it-item results back onto main-thread spec objects.
   static applyWorkerResultsToSuite(suiteService: SuiteService, allResults: WorkerResultIF[]): void {
     const rootSuite = suiteService.rootSuite;
     for (const result of allResults) {
+      const assignedSuites = result.assignedSuites;
+      const suiteIdx: int = assignedSuites.length > 0 ? assignedSuites[0] : -1;
+      if (suiteIdx < 0 || suiteIdx >= rootSuite.childSuites.length.toInt()) {
+        continue;
+      }
+      const suiteItem = rootSuite.childSuites[suiteIdx];
       const itItemList = result.summary.itItemList;
       for (const itInfo of itItemList) {
         const desc = itInfo.description;
@@ -621,12 +748,7 @@ export class Hypium {
         if (hashIdx === -1) {
           continue;
         }
-        const suiteDesc = desc.substring(0, hashIdx);
         const specDesc = desc.substring(hashIdx + 1);
-        const suiteItem = Hypium.findSuiteByDesc(rootSuite, suiteDesc);
-        if (suiteItem === null) {
-          continue;
-        }
         let specItem: StaticSpec | null = null;
         for (const sp of suiteItem.specs) {
           if (sp.description === specDesc) {

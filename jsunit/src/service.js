@@ -473,7 +473,7 @@ class SuiteService {
         if (configService.parallel.executeMode === 'parallel' && configService.parallel.assignedSuites && configService.parallel.assignedSuites.length > 0) {
             const assigned = configService.parallel.assignedSuites;
             suitesToCount = rootSuite.childSuites.filter(
-                suite => assigned.indexOf(suite.description) !== -1
+                (suite, i) => assigned.indexOf(i) !== -1
             );
         }
         for (const suiteItem of suitesToCount) {
@@ -574,11 +574,22 @@ class SuiteService {
         }
     }
 
-    // Get all top-level suite description names (for main thread to discover suites and distribute)
+    // Get all top-level suite description names (for logging)
     getAllTopLevelSuiteDescs() {
         return this.rootSuite.childSuites
             .map(suite => suite.description)
             .filter(desc => desc !== '');
+    }
+
+    // Get all top-level suite indices (for parallel distribution — index-based, not name-based)
+    getAllTopLevelSuiteIndices() {
+        const indices = [];
+        for (let i = 0; i < this.rootSuite.childSuites.length; i++) {
+            if (this.rootSuite.childSuites[i].description !== '') {
+                indices.push(i);
+            }
+        }
+        return indices;
     }
 
     execute() {
@@ -624,11 +635,11 @@ class SuiteService {
     // does NOT pull the parent into the serial segment.
     collectTopLevelNonParallelizableSuites(rootSuite, configService) {
         const nonParallelizableTopLevel = [];
-        for (const suite of rootSuite.childSuites) {
+        rootSuite.childSuites.forEach((suite, i) => {
             if (suite.isParallelizable === false) {
-                nonParallelizableTopLevel.push(suite.description);
+                nonParallelizableTopLevel.push(i);
             }
-        }
+        });
         return nonParallelizableTopLevel;
     }
 
@@ -636,15 +647,16 @@ class SuiteService {
     async runSerialPhase(rootSuite, coreContext) {
         const configService = coreContext.getDefaultService('config');
         const specService = coreContext.getDefaultService('spec');
-        const nonParallelizableDescs = this.collectTopLevelNonParallelizableSuites(rootSuite, configService);
+        const nonParallelizableIndices = this.collectTopLevelNonParallelizableSuites(rootSuite, configService);
         const nonParallelizableSuites = rootSuite.childSuites.filter(
-            suite => nonParallelizableDescs.indexOf(suite.description) !== -1
+            (suite, i) => nonParallelizableIndices.indexOf(i) !== -1
         );
         const serialSpecs = [];
         for (const suite of nonParallelizableSuites) {
             this.getAllChildSuiteNum(suite, serialSpecs);
         }
-        specService.totalTest = serialSpecs.length;
+        // totalTest is set by the caller (hypiumParallelTest) to the global spec count,
+        // do not override it here with serial-only count.
         console.info(`${TAG} runSerialPhase: ${nonParallelizableSuites.length} suites, ${serialSpecs.length} specs`);
         for (const suite of nonParallelizableSuites) {
             if (configService.isBreakOnError() && specService.getStatus()) {
@@ -771,6 +783,9 @@ SuiteService.Suite = class {
         }
         if (e instanceof AssertException) {
             specItem.fail = e;
+            if (e.expectMsg) {
+                specItem.expectMsg = e.expectMsg;
+            }
         } else if (e instanceof SkipError) {
             specItem.isSkip = true;
             specItem.skipReason = e.message;
@@ -1122,9 +1137,9 @@ SuiteService.Suite = class {
 
         console.info(`${TAG}  parallelRun ENTER, childSuites=${this.childSuites.length}, assignedSuites=${JSON.stringify(assignedSuites)}`);
 
-        // Filter: only keep suites assigned to current worker
+        // Filter: only keep suites assigned to current worker (by index)
         const filteredSuites = this.childSuites.filter(
-            suite => assignedSuites.indexOf(suite.description) !== -1
+            (suite, i) => assignedSuites.indexOf(i) !== -1
         );
 
         console.info(`${TAG} parallelRun: assigned ${filteredSuites.length} suites, names: ${JSON.stringify(filteredSuites.map(s => s.description))}`);
@@ -1192,9 +1207,10 @@ class SpecService {
         // Worker parallel mode: skip it registration outside assignedSuites (not counted, not executed)
         if (configService.parallel.executeMode === 'parallel' && configService.parallel.assignedSuites && configService.parallel.assignedSuites.length > 0) {
             const stack = suiteService.suitesStack;
-            const topLevelDesc = stack.length > 1 ? stack[1].description : stack[0].description;
-            if (configService.parallel.assignedSuites.indexOf(topLevelDesc) === -1) {
-                console.info(`${TAG}worker mode: skip it ${desc} (top-level suite ${topLevelDesc} not assigned)`);
+            const topLevelSuite = stack.length > 1 ? stack[1] : stack[0];
+            const topLevelIdx = suiteService.rootSuite.childSuites.indexOf(topLevelSuite);
+            if (configService.parallel.assignedSuites.indexOf(topLevelIdx) === -1) {
+                console.info(`${TAG}worker mode: skip it ${desc} (top-level suite index ${topLevelIdx} not assigned)`);
                 return true;
             }
         }
@@ -1453,20 +1469,17 @@ class ExpectService {
 
     initWrapMatchers(currentRunningSpec) {
         return {
-            // 翻转标识
             isNot: false,
-            // 翻转方法
+            expectMsg: '',
             not: function () {
                 this.isNot = true;
                 return this;
             },
             message: function (msg) {
-                currentRunningSpec.expectMsg = msg;
-                console.info(`${TAG} msg: ${msg}`);
+                this.expectMsg = msg;
                 return this;
             }
         };
-
     }
 
     handleWithAssertPromise(_this, wrappedMatchers, matcherName, actualValue, currentRunningSpec, currentRunningSuite) {
@@ -1486,15 +1499,16 @@ class ExpectService {
                     // CORRECT spec. Setting spec.fail here would write to whatever
                     // currentRunningSpec points to, which under describe-level concurrency
                     // may be a different suite's spec, causing pass/fail misattribution.
-                    ExpectService.throwAssertFailure(result, specService, suiteService, currentRunningSuite);
+                    ExpectService.throwAssertFailure(result, wrappedMatchers, specService, suiteService, currentRunningSuite);
                 }
             });
         };
     }
 
     // Build and throw the AssertException, setting hookError when no current spec exists.
-    static throwAssertFailure(result, specService, suiteService, currentRunningSuite) {
+    static throwAssertFailure(result, wrappedMatchers, specService, suiteService, currentRunningSuite) {
         const assertError = new AssertException(result.message);
+        assertError.expectMsg = wrappedMatchers.expectMsg || '';
         const spec = specService.getCurrentRunningSpec();
         if (!spec) {
             const suite = suiteService.getCurrentRunningSuite() || currentRunningSuite;
@@ -1517,12 +1531,7 @@ class ExpectService {
             result.checkFunc = matcherName;
             if (!result.pass) {
                 const assertError = new AssertException(result.message);
-                // Only set hookError if there's no current spec (hook context).
-                // Do NOT set spec.fail here — the thrown assertError will be caught
-                // by asyncRunSpecs/run catch block, which sets specItem.fail on the
-                // CORRECT spec. Setting spec.fail here would write to whatever
-                // currentRunningSpec points to, which under describe-level concurrency
-                // may be a different suite's spec, causing pass/fail misattribution.
+                assertError.expectMsg = wrappedMatchers.expectMsg || '';
                 const spec = specService.getCurrentRunningSpec();
                 if (!spec) {
                     const suite = suiteService.getCurrentRunningSuite() || currentRunningSuite;

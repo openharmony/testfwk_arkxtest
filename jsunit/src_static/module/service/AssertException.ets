@@ -15,6 +15,7 @@
  */
 
 class AssertException extends Error {
+  public expectMsg: string = '';
   constructor(message: string) {
     super(message);
     super.name = 'AssertException';

@@ -19,7 +19,7 @@ class ParallelConfig {
         this.executeMode = 'serial'; // 'serial' | 'parallel'
         this.maxConcurrency = null; // It-level Promise pool size; null = use default 5
         this.workerNum = null; // Suite-level Worker thread count; null = use default 8
-        this.assignedSuites = null; // Suites assigned to current worker
+        this.assignedSuites = null; // Suite indices assigned to current worker
     }
 
     setExecuteMode(param) {
@@ -31,15 +31,15 @@ class ParallelConfig {
     }
 
     setMaxConcurrency(param) {
-        const n = Number(param);
-        if (n > 0) {
+        const n = Math.floor(Number(param));
+        if (n > 0 && Number.isFinite(n)) {
             this.maxConcurrency = n;
         }
     }
 
     setWorkerNum(param) {
-        const w = Number(param);
-        if (w > 0) {
+        const w = Math.floor(Number(param));
+        if (w > 0 && Number.isFinite(w)) {
             this.workerNum = w;
         }
     }

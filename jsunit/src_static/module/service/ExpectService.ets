@@ -98,6 +98,7 @@ class ExpectService {
 export class AssertMatcher {
   public actualValue: AnyType;
   public isNot: Boolean;
+  public expectMsg: string;
   public currentRunningSuite: StaticSuite;
   public currentRunningSpec: StaticSpec;
   public assertClose: (expectValue: NumberType, precision: NumberType) => void;
@@ -136,6 +137,7 @@ export class AssertMatcher {
     customAssertion: Map<string, Function>
   ) {
     this.isNot = false;
+    this.expectMsg = '';
     this.currentRunningSpec = currentRunningSpec;
     this.currentRunningSuite = currentRunningSuite;
     this.actualValue = actualValue;
@@ -190,8 +192,7 @@ export class AssertMatcher {
   }
 
   message(msg: string): AssertMatcher {
-    this.currentRunningSpec.expectMsg = msg;
-    console.info(`${TAG} msg: ${msg}`);
+    this.expectMsg = msg;
     return this;
   }
 
@@ -209,6 +210,7 @@ export class AssertMatcher {
             }
             if (!result.pass) {
               const assertError = new AssertException(result.message);
+    assertError.expectMsg = this.expectMsg;
               const currentRunningSpec = this.currentRunningSpec;
               const currentRunningSuite = this.currentRunningSuite;
               if (!currentRunningSpec) {
@@ -235,6 +237,7 @@ export class AssertMatcher {
         }
         if (!result.pass) {
           const assertError = new AssertException(result.message);
+    assertError.expectMsg = this.expectMsg;
           const currentRunningSpec = this.currentRunningSpec;
           const currentRunningSuite = this.currentRunningSuite;
           if (!currentRunningSpec) {
@@ -261,6 +264,7 @@ export class AssertMatcher {
         }
         if (!result.pass) {
           const assertError = new AssertException(result.message);
+    assertError.expectMsg = this.expectMsg;
           const currentRunningSpec = this.currentRunningSpec;
           const currentRunningSuite = this.currentRunningSuite;
           if (!currentRunningSpec) {
@@ -302,6 +306,7 @@ export class AssertMatcher {
         }
         if (!result.pass) {
           const assertError = new AssertException(result.message);
+    assertError.expectMsg = this.expectMsg;
           const currentRunningSpec = this.currentRunningSpec;
           const currentRunningSuite = this.currentRunningSuite;
           if (!currentRunningSpec) {
@@ -328,6 +333,7 @@ export class AssertMatcher {
         }
         if (!result.pass) {
           const assertError = new AssertException(result.message);
+    assertError.expectMsg = this.expectMsg;
           const currentRunningSpec = this.currentRunningSpec;
           const currentRunningSuite = this.currentRunningSuite;
           if (!currentRunningSpec) {
@@ -363,6 +369,7 @@ export class AssertMatcher {
         }
         if (!result.pass) {
           const assertError = new AssertException(result.message);
+    assertError.expectMsg = this.expectMsg;
           const currentRunningSpec = this.currentRunningSpec;
           const currentRunningSuite = this.currentRunningSuite;
           if (!currentRunningSpec) {
@@ -393,6 +400,7 @@ export class AssertMatcher {
         }
         if (!result.pass) {
           const assertError = new AssertException(result.message);
+    assertError.expectMsg = this.expectMsg;
           const currentRunningSpec = this.currentRunningSpec;
           const currentRunningSuite = this.currentRunningSuite;
           if (!currentRunningSpec) {
@@ -434,6 +442,7 @@ export class AssertMatcher {
         }
         if (!result.pass) {
           const assertError = new AssertException(result.message);
+    assertError.expectMsg = this.expectMsg;
           const currentRunningSpec = this.currentRunningSpec;
           const currentRunningSuite = this.currentRunningSuite;
           if (!currentRunningSpec) {
@@ -460,6 +469,7 @@ export class AssertMatcher {
         }
         if (!result.pass) {
           const assertError = new AssertException(result.message);
+    assertError.expectMsg = this.expectMsg;
           const currentRunningSpec = this.currentRunningSpec;
           const currentRunningSuite = this.currentRunningSuite;
           if (!currentRunningSpec) {
@@ -493,6 +503,7 @@ export class AssertMatcher {
         }
         if (!result.pass) {
           const assertError = new AssertException(result.message);
+    assertError.expectMsg = this.expectMsg;
           const currentRunningSpec = this.currentRunningSpec;
           const currentRunningSuite = this.currentRunningSuite;
           if (!currentRunningSpec) {
@@ -522,6 +533,7 @@ export class AssertMatcher {
         }
         if (!result.pass) {
           const assertError = new AssertException(result.message);
+    assertError.expectMsg = this.expectMsg;
           const currentRunningSpec = this.currentRunningSpec;
           const currentRunningSuite = this.currentRunningSuite;
           if (!currentRunningSpec) {
@@ -558,6 +570,7 @@ export class AssertMatcher {
         }
         if (!result.pass) {
           const assertError = new AssertException(result.message);
+    assertError.expectMsg = this.expectMsg;
           const currentRunningSpec = this.currentRunningSpec;
           const currentRunningSuite = this.currentRunningSuite;
           if (!currentRunningSpec) {
@@ -594,6 +607,7 @@ export class AssertMatcher {
         }
         if (!result.pass) {
           const assertError = new AssertException(result.message);
+    assertError.expectMsg = this.expectMsg;
           const currentRunningSpec = this.currentRunningSpec;
           const currentRunningSuite = this.currentRunningSuite;
           if (!currentRunningSpec) {

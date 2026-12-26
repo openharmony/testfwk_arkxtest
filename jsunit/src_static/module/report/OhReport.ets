@@ -95,7 +95,7 @@ class OhReport {
         currentThreadName: this.currentThreadName,
         summary: { total: 0, failure: 0, error: 0, pass: 0, ignore: 0, duration: 0, itItemList: [] },
         reportBuffer: flushBatch,
-        assignedSuites: [],
+        assignedSuites: [] as int[],
         isPartial: true
       };
       const msg = new concurrency.Message(1, sendData as Object, this.msgHandle as concurrency.MessageHandler);
@@ -135,14 +135,14 @@ class OhReport {
 
   // Extracted from taskDone: sends results back to main thread or finishes test.
   private sendWorkerResults(summary: TestcaseSummaryIF): void {
-    let assignedSuites: string[] = [];
+    let assignedSuites: int[] = [];
     const core = this.coreContext;
     if (core) {
       const config = core.getDefaultService('config');
       if (config !== null) {
         const cf = config as ConfigService;
         if (cf.parallel.assignedSuites !== null) {
-          assignedSuites = cf.parallel.assignedSuites as string[];
+          assignedSuites = cf.parallel.assignedSuites as int[];
         }
       }
     }
@@ -373,7 +373,7 @@ class OhReport {
 
     let message = '\n' + `${PrintTag.OHOS_REPORT_STATUS}: class=` + suiteService.getCurrentRunningSuiteDesc();
     const currentRunningSpec = specService.currentRunningSpec;
-    const specIdx: number = currentRunningSpec ? (currentRunningSpec as StaticSpec).reportIndex : this.index;
+    const specIdx: int = currentRunningSpec ? (currentRunningSpec as StaticSpec).reportIndex : this.index;
     message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: current=` + specIdx;
     message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: id=JS`;
     message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: numtests=` + specService.getTestTotal();

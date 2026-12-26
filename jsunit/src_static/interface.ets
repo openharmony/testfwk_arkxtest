@@ -79,7 +79,7 @@ export interface WorkerResultIF {
   currentThreadName: string;
   summary: TestcaseSummaryIF;
   reportBuffer: ReportBufferEntryIF[];
-  assignedSuites: string[];
+  assignedSuites: int[];
   isPartial?: boolean;
 }
 

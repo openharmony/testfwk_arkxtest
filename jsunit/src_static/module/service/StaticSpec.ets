@@ -38,7 +38,7 @@ class StaticSpec {
   public duration: number;
   public startTime: number;
   public isParallelizable: boolean;
-  public reportIndex: number;
+  public reportIndex: int;
   constructor(attrs: StaticSpecIF) {
     this.description = attrs.description;
     this.fi = attrs.fi;

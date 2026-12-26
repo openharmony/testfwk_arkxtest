@@ -57,9 +57,11 @@ entry/
 ```typescript
 import { MessageEvents, ThreadWorkerGlobalScope, worker } from '@kit.ArkTS';
 import { Hypium } from '@ohos/hypium';
+import { abilityDelegatorRegistry } from '@kit.TestKit';
 import testsuite from '../test/List.test';
 
 const workerPort: ThreadWorkerGlobalScope = worker.workerPort;
+const abilityDelegator = abilityDelegatorRegistry.getAbilityDelegator();
 
 interface DelegatorArgs {
   parameters: Record<string, string>;
@@ -70,17 +72,14 @@ interface DelegatorArgs {
 }
 
 workerPort.onmessage = (e: MessageEvents) => {
-  // abilityDelegatorArguments 跨 Worker postMessage 时可能因部分字段不可序列化而变成 null。
-  // OhReport 的报告逻辑依赖 abilityDelegatorArguments !== null，因此保证非 null。
   let rawArgs: DelegatorArgs | null = e.data.abilityDelegatorArguments as DelegatorArgs | null;
   let parameters: Record<string, string> = (e.data.parameters as Record<string, string>) ?? {};
   let abilityDelegatorArguments: DelegatorArgs = rawArgs ?? { parameters: parameters };
   if (abilityDelegatorArguments.parameters === undefined || abilityDelegatorArguments.parameters === null) {
     abilityDelegatorArguments.parameters = parameters;
   }
-  // delegator 不通过 postMessage 传递（不可序列化），Worker 线程内自行获取
   Hypium.hypiumParallelWorkerTest(
-    null,
+    abilityDelegator,
     abilityDelegatorArguments,
     testsuite,
     workerPort,
