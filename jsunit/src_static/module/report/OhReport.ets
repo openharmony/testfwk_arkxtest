@@ -285,7 +285,9 @@ class OhReport {
           if (suiteService) {
             const staticSpec = curSpec as StaticSpec;
             let message = '\n' + `${PrintTag.OHOS_REPORT_STATUS}: class=` + suiteService.getCurrentRunningSuiteDesc();
-            message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: current=` + ++this.index;
+            const currentIdx: int = ++this.index;
+            staticSpec.reportIndex = currentIdx;
+            message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: current=` + currentIdx;
             message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: id=JS`;
             message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: numtests=` + specService.getTestTotal();
             message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: stream=`;
@@ -370,11 +372,11 @@ class OhReport {
     }
 
     let message = '\n' + `${PrintTag.OHOS_REPORT_STATUS}: class=` + suiteService.getCurrentRunningSuiteDesc();
-    message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: current=` + this.index;
+    const currentRunningSpec = specService.currentRunningSpec;
+    const specIdx: number = currentRunningSpec ? (currentRunningSpec as StaticSpec).reportIndex : this.index;
+    message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: current=` + specIdx;
     message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: id=JS`;
     message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: numtests=` + specService.getTestTotal();
-
-    const currentRunningSpec = specService.currentRunningSpec;
     let messageStack = '';
     let messageCode = '';
     if (currentRunningSpec) {

@@ -216,6 +216,7 @@ class OhReport {
       const suiteDesc = (specItem && specItem._suiteDesc) ? specItem._suiteDesc : this.suiteService.getCurrentRunningSuiteDesc();
       let message = '\n' + `${PrintTag.OHOS_REPORT_STATUS}: class=` + suiteDesc;
       message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: current=` + (++this.index);
+      spec._reportIndex = this.index;
       message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: id=JS`;
       message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: numtests=` + this.specService.getTestTotal();
       message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: stream=`;
@@ -292,7 +293,7 @@ class OhReport {
       const spec = specItem || this.specService.currentRunningSpec;
       const suiteDesc = (specItem && specItem._suiteDesc) ? specItem._suiteDesc : this.suiteService.getCurrentRunningSuiteDesc();
       let message = '\n' + `${PrintTag.OHOS_REPORT_STATUS}: class=` + suiteDesc;
-      message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: current=` + (this.index);
+      message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: current=` + (spec._reportIndex || this.index);
       message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: id=JS`;
       message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: numtests=` + this.specService.getTestTotal();
       let { messageStack, messageCode, resultCode } = this.buildSpecResultMessage(spec);
