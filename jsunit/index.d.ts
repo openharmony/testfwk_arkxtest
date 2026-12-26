@@ -171,6 +171,6 @@ export class Hypium {
   // 并行 Worker 端的执行入口（Worker 脚本中调用）
   static hypiumParallelWorkerTest(
     abilityDelegator: Object, abilityDelegatorArguments: Object, testsuite: Function,
-    workerPort: Object, assignedSuites: string[]
+    workerPort: Object, assignedSuites: number[]
   ): void;
 }
