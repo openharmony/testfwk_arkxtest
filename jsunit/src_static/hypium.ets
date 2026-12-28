@@ -645,13 +645,15 @@ export class Hypium {
     summary: TestcaseSummaryIF, taskConsuming: number
   ): void {
     const hasFailure = summary.failure > 0 || summary.error > 0;
+    const hasNoResults = summary.total === 0;
+    const reportCode: int = (hasFailure || hasNoResults) ? -1 : 0;
     const message =
       '\n' + `${PrintTag.OHOS_REPORT_RESULT}: stream=Tests run: ` + summary.total +
       ', Failure: ' + summary.failure +
       ', Error: ' + summary.error +
       ', Pass: ' + summary.pass +
       ', Ignore: ' + summary.ignore +
-      '\n' + `${PrintTag.OHOS_REPORT_CODE}: ` + (hasFailure ? -1 : 0) +
+      '\n' + `${PrintTag.OHOS_REPORT_CODE}: ` + reportCode +
       '\n' + `${PrintTag.OHOS_REPORT_STATUS}: taskconsuming=` + taskConsuming + '\n';
     console.info(`${message}`);
     abilityDelegator.printSync(message);
@@ -674,22 +676,56 @@ export class Hypium {
     let globalCurrent: int = 0;
     for (const result of allResults) {
       const reportBuffer = result.reportBuffer;
+      const currentMap: Map<int, int> = new Map<int, int>();
       for (const entry of reportBuffer) {
         if (entry.type === 'taskDone') {
           continue;
         }
+        let targetCurrent: int = globalCurrent;
         if (entry.type === 'specStart') {
           globalCurrent++;
+          targetCurrent = globalCurrent;
+          const origCurrent: int = Hypium.extractCurrentFromMessages(entry.messages);
+          if (origCurrent > 0) {
+            currentMap.set(origCurrent, targetCurrent);
+          }
+        } else if (entry.type === 'specDone') {
+          const origCurrent: int = Hypium.extractCurrentFromMessages(entry.messages);
+          if (origCurrent > 0 && currentMap.has(origCurrent)) {
+            targetCurrent = currentMap.get(origCurrent) as int;
+          }
         }
         for (const msg of entry.messages) {
           const updated: string = Hypium.renumberReportMessage(
-            msg, globalCurrent, totalSpecCount
+            msg, targetCurrent, totalSpecCount
           );
           abilityDelegator.printSync(updated);
         }
       }
     }
     return globalCurrent;
+  }
+
+  // Extract the original current=N value from report messages.
+  private static extractCurrentFromMessages(messages: string[]): int {
+    for (const msg of messages) {
+      const idx: int = msg.indexOf('current=');
+      if (idx >= 0) {
+        let num: string = '';
+        for (let i: int = idx + 8; i < msg.length; i++) {
+          const ch: string = msg[i];
+          if (ch >= '0' && ch <= '9') {
+            num += ch;
+          } else {
+            break;
+          }
+        }
+        if (num.length > 0) {
+          return parseInt(num, 10).toInt();
+        }
+      }
+    }
+    return 0;
   }
 
   // Replace current=N and numtests=N in a report message with global values.

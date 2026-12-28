@@ -140,16 +140,18 @@ class Hypium {
         return { core, ohReport, configService, workerNum };
     }
 
-    // Extracted from hypiumParallelTest: prints final summary and calls finishTest.
+    // Prints final summary and calls finishTest.
     static printParallelFinalSummary(abilityDelegator, finalSummary, taskConsuming) {
         const hasFailure = finalSummary.failure > 0 || finalSummary.error > 0;
+        const hasNoResults = finalSummary.total === 0;
+        const reportCode = (hasFailure || hasNoResults) ? -1 : 0;
         let message =
             `\n${PrintTag.OHOS_REPORT_RESULT}: stream=Tests run: ` + finalSummary.total +
             ', Failure: ' + finalSummary.failure +
             ', Error: ' + finalSummary.error +
             ', Pass: ' + finalSummary.pass +
             ', Ignore: ' + finalSummary.ignore +
-            '\n' + `${PrintTag.OHOS_REPORT_CODE}: ` + (hasFailure ? -1 : 0) +
+            '\n' + `${PrintTag.OHOS_REPORT_CODE}: ` + reportCode +
             '\n' + `${PrintTag.OHOS_REPORT_STATUS}: taskconsuming=` + taskConsuming + '\n';
         console.info(`${message}`);
         abilityDelegator.printSync(message);
@@ -259,6 +261,9 @@ class Hypium {
 
     static spawnPreemptiveWorker(workerIdx) {
         const workerName = `parallel_worker_${workerIdx}`;
+        const firstIdx = Hypium.preemptQueue.shift();
+        Hypium.preemptWorkerSuite[workerIdx] = firstIdx;
+        Hypium.preemptActive++;
         let workerInstance;
         try {
             workerInstance = new worker.ThreadWorker(
@@ -270,7 +275,6 @@ class Hypium {
             Hypium.markWorkerDone(workerIdx);
             return;
         }
-        Hypium.preemptActive++;
         workerInstance.onmessage = function (e) {
             const data = e.data;
             if (data.isPartial) {
@@ -303,8 +307,6 @@ class Hypium {
             workerInstance.terminate();
             Hypium.markWorkerDone(workerIdx);
         };
-        const firstIdx = Hypium.preemptQueue.shift();
-        Hypium.preemptWorkerSuite[workerIdx] = firstIdx;
         Hypium.assignSuiteToWorker(workerInstance, workerName, firstIdx);
     }
 
@@ -489,20 +491,53 @@ class Hypium {
         let globalCurrent = 0;
         for (const result of allResults) {
             const reportBuffer = result.reportBuffer || [];
+            const currentMap = {};
             for (const entry of reportBuffer) {
                 if (entry.type === 'taskDone') {
                     continue;
                 }
+                let targetCurrent = globalCurrent;
                 if (entry.type === 'specStart') {
                     globalCurrent++;
+                    targetCurrent = globalCurrent;
+                    const origCurrent = Hypium.extractCurrentFromMessages(entry.messages);
+                    if (origCurrent > 0) {
+                        currentMap[origCurrent] = targetCurrent;
+                    }
+                } else if (entry.type === 'specDone') {
+                    const origCurrent = Hypium.extractCurrentFromMessages(entry.messages);
+                    if (origCurrent > 0 && currentMap[origCurrent]) {
+                        targetCurrent = currentMap[origCurrent];
+                    }
                 }
-                const renumbered = Hypium.renumberReportEntry(entry, globalCurrent, totalSpecCount);
+                const renumbered = Hypium.renumberReportEntry(entry, targetCurrent, totalSpecCount);
                 for (const msg of renumbered.messages) {
                     abilityDelegator.printSync(msg);
                 }
             }
         }
         console.info(`${TAG}  replayBufferedReports EXIT, total replayed=${globalCurrent}`);
+    }
+
+    static extractCurrentFromMessages(messages) {
+        for (const msg of messages) {
+            const idx = msg.indexOf('current=');
+            if (idx >= 0) {
+                let num = '';
+                for (let i = idx + 8; i < msg.length; i++) {
+                    const ch = msg[i];
+                    if (ch >= '0' && ch <= '9') {
+                        num += ch;
+                    } else {
+                        break;
+                    }
+                }
+                if (num.length > 0) {
+                    return parseInt(num, 10);
+                }
+            }
+        }
+        return 0;
     }
 
     // Replace current=N and numtests=N in report messages with global values.

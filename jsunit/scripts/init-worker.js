@@ -19,9 +19,11 @@ const path = require('path');
 // --- Configuration ---
 const WORKER_TEMPLATE = `import { MessageEvents, ThreadWorkerGlobalScope, worker } from '@kit.ArkTS';
 import { Hypium } from '@ohos/hypium';
+import { abilityDelegatorRegistry } from '@kit.TestKit';
 import testsuite from '../test/List.test';
 
 const workerPort: ThreadWorkerGlobalScope = worker.workerPort;
+const abilityDelegator = abilityDelegatorRegistry.getAbilityDelegator();
 
 interface DelegatorArgs {
   parameters: Record<string, string>;
@@ -32,17 +34,14 @@ interface DelegatorArgs {
 }
 
 workerPort.onmessage = (e: MessageEvents) => {
-  // abilityDelegatorArguments may become null across postMessage (non-serializable fields).
-  // OhReport depends on abilityDelegatorArguments !== null, so ensure non-null.
   let rawArgs: DelegatorArgs | null = e.data.abilityDelegatorArguments as DelegatorArgs | null;
   let parameters: Record<string, string> = (e.data.parameters as Record<string, string>) ?? {};
   let abilityDelegatorArguments: DelegatorArgs = rawArgs ?? { parameters: parameters };
   if (abilityDelegatorArguments.parameters === undefined || abilityDelegatorArguments.parameters === null) {
     abilityDelegatorArguments.parameters = parameters;
   }
-  // delegator is not passed via postMessage (non-serializable); Worker obtains it internally.
   Hypium.hypiumParallelWorkerTest(
-    null,
+    abilityDelegator,
     abilityDelegatorArguments,
     testsuite,
     workerPort,
@@ -56,19 +55,15 @@ const WORKER_DIR_RELATIVE = 'src/ohosTest/ets/worker';
 const TEST_LIST_RELATIVE = 'src/ohosTest/ets/test/List.test';
 
 /**
- * Find the project root by searching for build-profile.json5.
+ * Find the project root by searching for build-profile.json5 + hvigorfile.ts.
+ * Returns the app-level root (not module-level), ensuring consistent path semantics.
  */
 function findProjectRoot(startDir) {
   let dir = startDir;
   for (let i = 0; i < 10; i++) {
-    const profilePath = path.join(dir, 'build-profile.json5');
-    if (fs.existsSync(profilePath)) {
+    if (fs.existsSync(path.join(dir, 'build-profile.json5')) &&
+        fs.existsSync(path.join(dir, 'hvigorfile.ts'))) {
       return dir;
-    }
-    // Also check entry/build-profile.json5
-    const entryProfile = path.join(dir, 'entry', 'build-profile.json5');
-    if (fs.existsSync(entryProfile)) {
-      return path.join(dir, 'entry');
     }
     const parent = path.dirname(dir);
     if (parent === dir) {
@@ -135,40 +130,80 @@ function generateWorkerScript(workerDir, testListPath) {
  * Try each regex pattern to inject worker registration into build-profile content.
  * Returns modified content string, or null if no pattern matched.
  */
+function appendToExistingWorkers(content, workerScriptRelativePath) {
+  const pattern = /("name"\s*:\s*"ohosTest"[\s\S]*?"sourceOption"\s*:\s*\{[\s\S]*?"workers"\s*:\s*\[)([^\]]*)(\])/;
+  const match = content.match(pattern);
+  if (!match) {
+    return null;
+  }
+  if (match[2].includes(workerScriptRelativePath)) {
+    return content;
+  }
+  return content.replace(pattern, (m, before, existing, after) => {
+    const trimmed = existing.trim();
+    const sep = trimmed ? ',\n              ' : '\n              ';
+    return before + trimmed + sep + '"' + workerScriptRelativePath + '"' + after;
+  });
+}
+
 function tryRegisterPattern(content, workerScriptRelativePath) {
-  // Case 1: ohosTest target has existing buildOption with content
-  const ohosTestPattern = /("name"\s*:\s*"ohosTest"[\s\S]*?"buildOption"\s*:\s*\{)/;
-  if (ohosTestPattern.test(content)) {
+  // Case A: sourceOption.workers already exists → append to array
+  const appended = appendToExistingWorkers(content, workerScriptRelativePath);
+  if (appended !== null) {
+    return appended;
+  }
+
+  // Case A2a: empty sourceOption: {} → fill with workers
+  const emptySourceOption = /("name"\s*:\s*"ohosTest"[\s\S]*?"sourceOption"\s*:\s*\{)\s*\}/;
+  if (emptySourceOption.test(content)) {
     return content.replace(
-      ohosTestPattern,
-      `$1\n          "sourceOption": {\n            "workers": [\n              "${workerScriptRelativePath}"\n            ]\n          },`
+      emptySourceOption,
+      '$1\n            "workers": [\n              "' + workerScriptRelativePath + '"\n            ]\n          }'
     );
   }
 
-  // Case 2: ohosTest target has empty buildOption: "buildOption": {}
-  const emptyBuildOptionPattern = /("name"\s*:\s*"ohosTest"[\s\S]*?"buildOption"\s*:\s*\{\s*)\}/;
+  // Case A2b: sourceOption has content but no workers → prepend workers
+  const sourceOptionNoWorkers = /("name"\s*:\s*"ohosTest"[\s\S]*?"sourceOption"\s*:\s*\{)/;
+  if (sourceOptionNoWorkers.test(content)) {
+    return content.replace(
+      sourceOptionNoWorkers,
+      '$1\n            "workers": [\n              "' + workerScriptRelativePath + '"\n            ],'
+    );
+  }
+
+  // Case B: empty buildOption: "buildOption": {} (check before Case C)
+  const emptyBuildOptionPattern = /("name"\s*:\s*"ohosTest"[\s\S]*?"buildOption"\s*:\s*\{)\s*\}/;
   if (emptyBuildOptionPattern.test(content)) {
     return content.replace(
       emptyBuildOptionPattern,
-      `$1\n          "sourceOption": {\n            "workers": [\n              "${workerScriptRelativePath}"\n            ]\n          }\n        }`
+      '$1\n          "sourceOption": {\n            "workers": [\n              "' + workerScriptRelativePath + '"\n            ]\n          }\n        }'
     );
   }
 
-  // Case 3: ohosTest target has config but no buildOption
+  // Case C: buildOption with content but no sourceOption
+  const buildOptionPattern = /("name"\s*:\s*"ohosTest"[\s\S]*?"buildOption"\s*:\s*\{)/;
+  if (buildOptionPattern.test(content)) {
+    return content.replace(
+      buildOptionPattern,
+      '$1\n          "sourceOption": {\n            "workers": [\n              "' + workerScriptRelativePath + '"\n            ]\n          },'
+    );
+  }
+
+  // Case D: config exists but no buildOption
   const configNoBuildOption = /("name"\s*:\s*"ohosTest",\s*"config"\s*:\s*\{)/;
   if (configNoBuildOption.test(content)) {
     return content.replace(
       configNoBuildOption,
-      `$1\n        "buildOption": {\n          "sourceOption": {\n            "workers": [\n              "${workerScriptRelativePath}"\n            ]\n          }\n        }`
+      '$1\n        "buildOption": {\n          "sourceOption": {\n            "workers": [\n              "' + workerScriptRelativePath + '"\n            ]\n          }\n        }'
     );
   }
 
-  // Case 4: ohosTest target has no config at all — just "name": "ohosTest"
+  // Case E: no config at all
   const noConfigPattern = /(\{\s*"name"\s*:\s*"ohosTest"\s*,?\s*)\}/;
   if (noConfigPattern.test(content)) {
     return content.replace(
       noConfigPattern,
-      `$1\n      "config": {\n        "buildOption": {\n          "sourceOption": {\n            "workers": [\n              "${workerScriptRelativePath}"\n            ]\n          }\n        }\n      }\n    }`
+      '$1\n      "config": {\n        "buildOption": {\n          "sourceOption": {\n            "workers": [\n              "' + workerScriptRelativePath + '"\n            ]\n          }\n        }\n      }\n    }'
     );
   }
 
@@ -176,34 +211,67 @@ function tryRegisterPattern(content, workerScriptRelativePath) {
 }
 
 /**
- * Register the Worker script in entry/build-profile.json5.
+ * Find the module-level build-profile.json5 that contains an ohosTest target.
+ */
+function findBuildProfilePath(projectRoot) {
+  const candidates = [
+    path.join(projectRoot, 'entry', 'build-profile.json5'),
+    path.join(projectRoot, 'build-profile.json5'),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      const content = fs.readFileSync(candidate, 'utf8');
+      if (content.includes('"ohosTest"')) {
+        return candidate;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Register the Worker script in module-level build-profile.json5.
  */
 function registerInBuildProfile(projectRoot, workerScriptRelativePath) {
-  const profilePath = path.join(projectRoot, 'entry', 'build-profile.json5');
-  if (!fs.existsSync(profilePath)) {
-    console.error(`Error: ${profilePath} not found.`);
+  const profilePath = findBuildProfilePath(projectRoot);
+  if (!profilePath) {
+    console.error('Error: Could not find build-profile.json5 with ohosTest target.');
+    console.error('Checked: entry/build-profile.json5, build-profile.json5');
     process.exit(1);
   }
 
   let content = fs.readFileSync(profilePath, 'utf8');
 
   if (content.includes(WORKER_FILENAME)) {
-    console.log(`Worker already registered in: ${profilePath}`);
+    console.log('Worker already registered in: ' + profilePath);
     return;
   }
 
   const updated = tryRegisterPattern(content, workerScriptRelativePath);
   if (updated === null) {
-    console.error(`Error: Could not find ohosTest target in ${profilePath}.`);
+    console.error('Error: Could not find ohosTest target in ' + profilePath);
     console.error('Expected a target with "name": "ohosTest" in the targets array.');
     process.exit(1);
   }
 
   fs.writeFileSync(profilePath, updated, 'utf8');
-  console.log(`Registered worker in: ${profilePath}`);
+  console.log('Registered worker in: ' + profilePath);
 }
 
 // --- Main ---
+function findTestListPath(ohosTestDir) {
+  const candidates = [
+    path.join(ohosTestDir, 'ets', 'test', 'List.test.ets'),
+    path.join(ohosTestDir, 'ets', 'test', 'List.test.ts'),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
 function main() {
   console.log('=== Hypium Worker Script Generator ===\n');
 
@@ -217,54 +285,41 @@ function main() {
 
   const projectRoot = projectArg || findProjectRoot(process.cwd());
   if (!projectRoot) {
-    console.error('Error: Could not find project root (build-profile.json5 not found).');
+    console.error('Error: Could not find project root (build-profile.json5 + hvigorfile.ts not found).');
     console.error('Usage: node init-worker.js --project <project-path>');
     process.exit(1);
   }
-  console.log(`Project root: ${projectRoot}`);
+  console.log('Project root: ' + projectRoot);
 
   const ohosTestDir = findOhosTestDir(projectRoot);
   if (!ohosTestDir) {
     console.error('Error: Could not find ohosTest directory.');
-    console.error('Expected one of:');
-    console.error('  <project>/src/ohosTest');
-    console.error('  <project>/entry/src/ohosTest');
     process.exit(1);
   }
-  console.log(`ohosTest dir: ${ohosTestDir}`);
+  console.log('ohosTest dir: ' + ohosTestDir);
 
-  // Find List.test.ets for import path
-  const testListCandidates = [
-    path.join(ohosTestDir, 'ets', 'test', 'List.test.ets'),
-    path.join(ohosTestDir, 'ets', 'test', 'List.test.ts'),
-  ];
-  let testListPath = null;
-  for (const candidate of testListCandidates) {
-    if (fs.existsSync(candidate)) {
-      testListPath = candidate;
-      break;
-    }
-  }
+  const testListPath = findTestListPath(ohosTestDir);
   if (!testListPath) {
     console.error('Error: Could not find List.test.ets in ohosTest/ets/test/.');
-    console.error('Please ensure your test entry file exists.');
     process.exit(1);
   }
-  console.log(`Test entry: ${testListPath}`);
+  console.log('Test entry: ' + testListPath);
 
-  // Generate Worker script
   const workerDir = path.join(ohosTestDir, 'ets', 'worker');
   const workerFilePath = generateWorkerScript(workerDir, testListPath);
 
-  // Register in entry/build-profile.json5
-  // Worker path relative to entry/ directory, must start with ./
-  const entryDir = path.join(projectRoot, 'entry');
-  const workerScriptRelativePath = './' + path.relative(entryDir, workerFilePath).replace(/\\/g, '/');
+  const profilePath = findBuildProfilePath(projectRoot);
+  if (!profilePath) {
+    console.error('Error: Could not find build-profile.json5 with ohosTest target.');
+    process.exit(1);
+  }
+  const moduleDir = path.dirname(profilePath);
+  const workerScriptRelativePath = './' + path.relative(moduleDir, workerFilePath).replace(/\\/g, '/');
   registerInBuildProfile(projectRoot, workerScriptRelativePath);
 
   console.log('\n=== Done! ===');
-  console.log(`Worker script: ${workerFilePath}`);
-  console.log(`\nNow you can use: -s executeMode parallel`);
+  console.log('Worker script: ' + workerFilePath);
+  console.log('\nNow you can use: -s executeMode parallel');
 }
 
 main();
