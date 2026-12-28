@@ -52,7 +52,7 @@ class Hypium {
         if (abilityDelegatorArguments !== null) {
             const params = abilityDelegatorArguments.parameters;
             executeMode = params['-s executeMode'] || params['executeMode'] || 'serial';
-            moduleName = params['-m'] || params['module'] || params['-s module'] || moduleName;
+            moduleName = params['-m'] || params.module || params['-s module'] || moduleName;
         }
         console.info(`${TAG}  hypiumTest ENTER, mode=${executeMode}`);
         if (executeMode === 'parallel') {
@@ -165,9 +165,7 @@ class Hypium {
             abilityDelegator, abilityDelegatorArguments, testsuite, workerNum, workerScriptUrl
         );
         workerNum = configService.parallel.workerNum || Hypium.detectCpuCount();
-        console.info(`${TAG} workerNum=${workerNum}`);
         const suiteService = core.getDefaultService('suite');
-        const allSuiteDescs = suiteService.getAllTopLevelSuiteDescs();
         const allSuiteIndices = suiteService.getAllTopLevelSuiteIndices();
         const nonParallelizableIndices = suiteService.collectTopLevelNonParallelizableSuites(suiteService.rootSuite, configService);
         const parallelSuiteIndices = allSuiteIndices.filter(idx => nonParallelizableIndices.indexOf(idx) === -1);
@@ -186,28 +184,14 @@ class Hypium {
         let startTime = await SysTestKit.getRealTime();
         const allResults = [];
         Hypium.preemptSuiteService = suiteService;
-        if (parallelSuiteIndices.length > 0) {
-            await Hypium.runPreemptiveWorkers(
-                parallelSuiteIndices, workerNum, testsuite,
-                abilityDelegator, abilityDelegatorArguments, workerScriptUrl, allResults
-            );
-        }
+        await Hypium.runPreemptiveWorkers(
+            parallelSuiteIndices, workerNum, testsuite,
+            abilityDelegator, abilityDelegatorArguments, workerScriptUrl, allResults
+        );
         Hypium.applyWorkerResultsToSuite(suiteService, allResults);
-
-        // Compute total spec count across ALL suites for global numtests.
         const totalSpecCount = Hypium.countAllSpecs(suiteService);
-        // Replay with global current renumbering and unified numtests.
         await Hypium.replayBufferedReports(abilityDelegator, allResults, totalSpecCount);
-
-        let serialStartIndex = 0;
-        for (const result of allResults) {
-            const reportBuffer = result.reportBuffer || [];
-            for (const entry of reportBuffer) {
-                if (entry.type === 'specStart') {
-                    serialStartIndex++;
-                }
-            }
-        }
+        const serialStartIndex = Hypium.countSpecStarts(allResults);
         if (nonParallelizableIndices.length > 0) {
             ohReport.setParallelMode(false);
             ohReport.index = serialStartIndex;
@@ -220,6 +204,19 @@ class Hypium {
         const finalSummary = Hypium.aggregateFinalSummary(allResults, nonParallelizableIndices, configService, suiteService);
         let endTime = await SysTestKit.getRealTime();
         Hypium.printParallelFinalSummary(abilityDelegator, finalSummary, endTime - startTime);
+    }
+
+    static countSpecStarts(allResults) {
+        let count = 0;
+        for (const result of allResults) {
+            const reportBuffer = result.reportBuffer || [];
+            for (const entry of reportBuffer) {
+                if (entry.type === 'specStart') {
+                    count++;
+                }
+            }
+        }
+        return count;
     }
 
     // Preemptive Worker scheduling: each ThreadWorker pulls one suite at a time.
@@ -496,48 +493,64 @@ class Hypium {
                 if (entry.type === 'taskDone') {
                     continue;
                 }
-                let targetCurrent = globalCurrent;
-                if (entry.type === 'specStart') {
-                    globalCurrent++;
-                    targetCurrent = globalCurrent;
-                    const origCurrent = Hypium.extractCurrentFromMessages(entry.messages);
-                    if (origCurrent > 0) {
-                        currentMap[origCurrent] = targetCurrent;
-                    }
-                } else if (entry.type === 'specDone') {
-                    const origCurrent = Hypium.extractCurrentFromMessages(entry.messages);
-                    if (origCurrent > 0 && currentMap[origCurrent]) {
-                        targetCurrent = currentMap[origCurrent];
-                    }
-                }
-                const renumbered = Hypium.renumberReportEntry(entry, targetCurrent, totalSpecCount);
-                for (const msg of renumbered.messages) {
-                    abilityDelegator.printSync(msg);
-                }
+                globalCurrent = Hypium.replayReportEntry(
+                    entry, globalCurrent, currentMap, totalSpecCount, abilityDelegator
+                );
             }
         }
         console.info(`${TAG}  replayBufferedReports EXIT, total replayed=${globalCurrent}`);
     }
 
+    static replayReportEntry(entry, globalCurrent, currentMap, totalSpecCount, abilityDelegator) {
+        let targetCurrent = globalCurrent;
+        if (entry.type === 'specStart') {
+            globalCurrent++;
+            targetCurrent = globalCurrent;
+            const origCurrent = Hypium.extractCurrentFromMessages(entry.messages);
+            if (origCurrent > 0) {
+                currentMap[origCurrent] = targetCurrent;
+            }
+        } else if (entry.type === 'specDone') {
+            const origCurrent = Hypium.extractCurrentFromMessages(entry.messages);
+            if (origCurrent > 0 && currentMap[origCurrent]) {
+                targetCurrent = currentMap[origCurrent];
+            }
+        }
+        const renumbered = Hypium.renumberReportEntry(entry, targetCurrent, totalSpecCount);
+        for (const msg of renumbered.messages) {
+            abilityDelegator.printSync(msg);
+        }
+        return globalCurrent;
+    }
+
     static extractCurrentFromMessages(messages) {
         for (const msg of messages) {
-            const idx = msg.indexOf('current=');
-            if (idx >= 0) {
-                let num = '';
-                for (let i = idx + 8; i < msg.length; i++) {
-                    const ch = msg[i];
-                    if (ch >= '0' && ch <= '9') {
-                        num += ch;
-                    } else {
-                        break;
-                    }
-                }
-                if (num.length > 0) {
-                    return parseInt(num, 10);
-                }
+            const result = Hypium.extractNumberAfter(msg, 'current=');
+            if (result > 0) {
+                return result;
             }
         }
         return 0;
+    }
+
+    static extractNumberAfter(text, prefix) {
+        const idx = text.indexOf(prefix);
+        if (idx < 0) {
+            return 0;
+        }
+        let num = '';
+        for (let i = idx + prefix.length; i < text.length; i++) {
+            const ch = text[i];
+            if (ch >= '0' && ch <= '9') {
+                num += ch;
+            } else {
+                break;
+            }
+        }
+        if (num.length === 0) {
+            return 0;
+        }
+        return parseInt(num, 10);
     }
 
     // Replace current=N and numtests=N in report messages with global values.
