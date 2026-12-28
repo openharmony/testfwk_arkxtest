@@ -1357,3 +1357,54 @@ TEST_F(UiDriverTest, PerformTouchPadAction_NonSimulatorChecksTouchPadExist)
     EXPECT_EQ(error.code_, ERR_OPERATION_UNSUPPORTED);
 }
 #endif
+TEST_F(UiDriverTest, needWindowBundleNameFollowsAppLocator)
+{
+    std::string nodeJson = R"(
+        {
+            "attributes":{
+                "windowId":"12",
+                "bundleName":"test1",
+                "componentType":"List",
+                "content":"Text List",
+                "rectInScreen":"30,60,10,120"
+            },
+            "children":[
+                {
+                    "attributes":{
+                    "windowId":"12",
+                    "bundleName":"test1",
+                    "componentType":"Text",
+                    "content":"USB",
+                    "rectInScreen":"30,60,10,20"
+                    },
+                    "children":[]
+                }
+            ]
+        }
+    )";
+    auto eles = MockElementNodeIterator::ConstructIteratorByJson(nodeJson)->elementInfoLists_;
+
+    Window w1{12};
+    w1.windowLayer_ = 2;
+    w1.bounds_ = Rect{0, 100, 0, 120};
+    w1.bundleName_ = "test1";
+    controller_->AddWindowsAndNode(w1, eles);
+
+    auto error = ApiCallErr(NO_ERROR);
+    WidgetSelector plainSelector;
+    plainSelector.AddMatcher(WidgetMatchModel(UiAttr::TEXT, "USB", EQ));
+    vector<unique_ptr<Widget>> plainResult;
+    driver_->FindWidgets(plainSelector, plainResult, error, true);
+    ASSERT_EQ(NO_ERROR, error.code_);
+    ASSERT_EQ(1, plainResult.size());
+    ASSERT_FALSE(controller_->GetLastQueryOption().needWindowBundleName);
+
+    WidgetSelector appSelector;
+    appSelector.AddMatcher(WidgetMatchModel(UiAttr::TEXT, "USB", EQ));
+    appSelector.AddAppLocator("test1");
+    vector<unique_ptr<Widget>> appResult;
+    driver_->FindWidgets(appSelector, appResult, error, true);
+    ASSERT_EQ(NO_ERROR, error.code_);
+    ASSERT_EQ(1, appResult.size());
+    ASSERT_TRUE(controller_->GetLastQueryOption().needWindowBundleName);
+}

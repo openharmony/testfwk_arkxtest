@@ -1080,3 +1080,9 @@ TEST(SelectStrategyTest, locateNodeInIncludeCoveredModeKeepsClipAndSizeFiltering
     ASSERT_EQ(rect.top_, 20);
     ASSERT_EQ(rect.bottom_, 40);
 }
+
+TEST(WindowQueryOptionTest, needWindowBundleNameDefaultsTrue)
+{
+    WindowQueryOption option;
+    ASSERT_TRUE(option.needWindowBundleName);
+}

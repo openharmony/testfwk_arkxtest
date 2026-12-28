@@ -502,20 +502,23 @@ namespace OHOS::uitest {
         }
     }
 
-    static void InflateWindowInfo(AccessibilityWindowInfo& node, Window& info, bool needAbilityInfo)
+    static void InflateWindowInfo(AccessibilityWindowInfo& node, Window& info, bool needAbilityInfo,
+        bool needWindowBundleName)
     {
         info.focused_ = node.IsFocused();
         info.actived_ = node.IsActive();
         info.decoratorEnabled_ = node.IsDecorEnable();
-        AccessibilityElementInfo element;
-        LOG_D("Start Get Bundle Name by WindowId %{public}d", node.GetWindowId());
-        if (AccessibilityUITestAbility::GetInstance()->GetRootByWindow(node, element) != RET_OK) {
-            LOG_E("Failed Get Bundle Name by WindowId %{public}d", node.GetWindowId());
-        } else {
-            std::string app = element.GetBundleName();
-            LOG_I("End Get Bundle Name by WindowId %{public}d, app is %{public}s", node.GetWindowId(), app.data());
-            info.bundleName_ = app;
-            InflateAbilityInfo(info, app, element, needAbilityInfo);
+        if (needAbilityInfo || needWindowBundleName) {
+            AccessibilityElementInfo element;
+            LOG_D("Start Get Bundle Name by WindowId %{public}d", node.GetWindowId());
+            if (AccessibilityUITestAbility::GetInstance()->GetRootByWindow(node, element) != RET_OK) {
+                LOG_E("Failed Get Bundle Name by WindowId %{public}d", node.GetWindowId());
+            } else {
+                std::string app = element.GetBundleName();
+                LOG_I("End Get Bundle Name by WindowId %{public}d, app is %{public}s", node.GetWindowId(), app.data());
+                info.bundleName_ = app;
+                InflateAbilityInfo(info, app, element, needAbilityInfo);
+            }
         }
         auto touchAreas = node.GetTouchHotAreas();
         for (auto area : touchAreas) {
@@ -592,13 +595,13 @@ namespace OHOS::uitest {
     }
 
     static Window WrapAamsWindow(AccessibilityWindowInfo &win, const Rect &winRectInScreen, bool isCovered,
-        bool needAbilityInfo)
+        bool needAbilityInfo, bool needWindowBundleName)
     {
         Window winWrapper{win.GetWindowId()};
         winWrapper.bounds_ = winRectInScreen;
         winWrapper.windowLayer_ = win.GetWindowLayer();
         winWrapper.isCovered_ = isCovered;
-        InflateWindowInfo(win, winWrapper, needAbilityInfo);
+        InflateWindowInfo(win, winWrapper, needAbilityInfo, needWindowBundleName);
         winWrapper.displayId_ = win.GetDisplayId();
         return winWrapper;
     }
@@ -616,6 +619,7 @@ namespace OHOS::uitest {
         std::vector<Rect> overplays;
         // window wrapper
         for (auto &win : windows) {
+            knownWindows_.insert(std::make_pair(currentUser_.load(), win.GetWindowId()));
             Rect winRectInScreen = GetVisibleRect(screenRect, win);
             Rect visibleArea = winRectInScreen;
             bool isCovered = !RectAlgorithm::ComputeMaxVisibleRegion(winRectInScreen, overplays, visibleArea);
@@ -630,7 +634,8 @@ namespace OHOS::uitest {
                     "layer: %{public}d, displayId: %{public}" PRIu64 "",
                     win.GetWindowId(), win.IsActive(), win.IsFocused(), win.GetWindowLayer(), win.GetDisplayId());
             }
-            Window winWrapper = WrapAamsWindow(win, winRectInScreen, isCovered, option.needAbilityInfo);
+            Window winWrapper = WrapAamsWindow(win, winRectInScreen, isCovered, option.needAbilityInfo,
+                option.needWindowBundleName);
             UpdateWindowAttrs(winWrapper, overplays);
             winWrapper.displayId_ = displayId;
             winInfos.emplace_back(move(winWrapper));
@@ -641,6 +646,7 @@ namespace OHOS::uitest {
     void SysUiController::GetUiWindows(std::map<int32_t, vector<Window>> &out, const WindowQueryOption &option)
     {
         std::lock_guard<std::mutex> dumpLocker(dumpMtx); // disallow concurrent dumpUi
+        knownWindows_.clear();
         ApiCallErr error = ApiCallErr(NO_ERROR);
         if (!connected_ && !ConnectToSysAbility(error)) {
             LOG_E("%{public}s", error.message_.c_str());
@@ -675,10 +681,15 @@ namespace OHOS::uitest {
         }
         std::vector<AccessibilityElementInfo> elementInfos;
         AccessibilityWindowInfo window;
-        LOG_D("Get Window by WindowId %{public}d", winInfo.id_);
-        if (AccessibilityUITestAbility::GetInstance()->GetWindow(winInfo.id_, window) != RET_OK) {
-            LOG_E("GetWindowInfo failed, windowId: %{public}d", winInfo.id_);
-            return false;
+        auto knownWindow = knownWindows_.find(std::make_pair(currentUser_.load(), winInfo.id_));
+        if (knownWindow != knownWindows_.end()) {
+            window.SetWindowId(winInfo.id_);
+        } else {
+            LOG_D("Get Window by WindowId %{public}d", winInfo.id_);
+            if (AccessibilityUITestAbility::GetInstance()->GetWindow(winInfo.id_, window) != RET_OK) {
+                LOG_E("GetWindowInfo failed, windowId: %{public}d", winInfo.id_);
+                return false;
+            }
         }
         LOG_D("Start Get nodes from window by WindowId %{public}d", winInfo.id_);
         auto ret = RET_ERR_FAILED;
@@ -693,8 +704,12 @@ namespace OHOS::uitest {
             LOG_E("GetRootByWindowBatch failed, windowId: %{public}d", winInfo.id_);
             return false;
         } else {
-            LOG_I("End Get nodes from window by WindowId %{public}d, node size is %{public}zu, appId: %{public}s",
-                  winInfo.id_, elementInfos.size(), winInfo.bundleName_.data());
+            std::string nodeAppId = "-";
+            if (!elementInfos.empty() && !elementInfos.front().GetBundleName().empty()) {
+                nodeAppId = elementInfos.front().GetBundleName();
+            }
+            LOG_I("End Get nodes from window by WindowId %{public}d, node size is %{public}zu, nodeAppId: %{public}s",
+                  winInfo.id_, elementInfos.size(), nodeAppId.data());
             elementIterator = std::make_unique<ElementNodeIteratorImpl>(elementInfos);
         }
         return true;
