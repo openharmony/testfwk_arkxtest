@@ -24,15 +24,15 @@ class SpecEvent {
         this.eventMonitors.push(service);
     }
 
-    async specStart() {
+    async specStart(specItem) {
         for (const monitor of this.eventMonitors) {
-            await monitor['specStart']();
+            await monitor['specStart'](specItem);
         }
     }
 
-    async specDone() {
+    async specDone(specItem) {
         for (const monitor of this.eventMonitors) {
-            await monitor['specDone']();
+            await monitor['specDone'](specItem);
         }
     }
 }
@@ -48,15 +48,15 @@ class SuiteEvent {
         this.eventMonitors.push(service);
     }
 
-    async suiteStart() {
+    async suiteStart(suiteItem) {
         for (const monitor of this.eventMonitors) {
-            await monitor['suiteStart']();
+            await monitor['suiteStart'](suiteItem);
         }
     }
 
-    async suiteDone() {
+    async suiteDone(suiteItem) {
         for (const monitor of this.eventMonitors) {
-            await monitor['suiteDone']();
+            await monitor['suiteDone'](suiteItem);
         }
     }
 }

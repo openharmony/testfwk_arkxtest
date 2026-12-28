@@ -34,6 +34,7 @@ export {
   hypiumXitReason as xitReason,
 } from './hypiumApi';
 export { DEFAULT, TestType, Size, Level, TAG, PrintTag } from './Constant';
+export { SuiteOptions, ItOptions } from './interface';
 export { Core } from './core';
 export { ExpectExtend } from './module/assert/ExpectExtend';
 export { OhReport } from './module/report/OhReport';

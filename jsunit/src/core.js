@@ -90,13 +90,13 @@ class Core {
         }
     }
 
-    async fireEvents(serviceName, eventName) {
+    async fireEvents(serviceName, eventName, ...args) {
         const eventObj = this.events[serviceName];
         if (!eventObj) {
             return;
         }
         for (const [attr, event] of Object.entries(eventObj)) {
-            await eventObj[attr][eventName]();
+            await eventObj[attr][eventName](...args);
         }
     }
 

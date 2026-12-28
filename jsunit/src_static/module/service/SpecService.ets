@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { ServiceAttrIF, ApiIF } from '../../interface';
+import { ServiceAttrIF, ApiIF, ItOptions } from '../../interface';
 import { NestFilter } from '../config/Filter';
 import { Core } from '../../core';
 import { StaticSpec } from './StaticSpec';
@@ -82,7 +82,7 @@ class SpecService {
     this.specSkipReason = '';
   }
 
-  it(desc: string, filter: int, func: ItfnType, timeout?: number, tag?: string): void {
+  it(desc: string, filter: int, func: ItfnType, arg4?: number | ItOptions, arg5?: string): void {
     const coreContext = this.coreContext;
     if (coreContext !== null) {
       const suiteService = coreContext.getDefaultService('suite');
@@ -91,6 +91,38 @@ class SpecService {
       if (suiteService !== null && configService !== null) {
         const sService = suiteService as SuiteService;
         const cService = configService as ConfigService;
+        // Worker parallel mode: skip it registration outside assignedSuites.
+        if (cService.parallel.executeMode === 'parallel' && cService.parallel.assignedSuites !== null &&
+          (cService.parallel.assignedSuites as int[]).length > 0) {
+          const stack = sService.suitesStack;
+          const topLevelSuite = stack.length > 1 ? stack[1] : stack[0];
+          const topLevelIdx: int = sService.rootSuite.childSuites.indexOf(topLevelSuite);
+          if ((cService.parallel.assignedSuites as int[]).indexOf(topLevelIdx) === -1) {
+            return;
+          }
+        }
+        // Parameter disambiguation:
+        //   it(name, attr, fn, timeout: number, tag?: string)  -> historical signature
+        //   it(name, attr, fn, opt: ItOptions)                  -> new signature with parallelizable flag
+        let timeout: number | undefined = undefined;
+        let tag: string | undefined = undefined;
+        let isParallelizable: boolean = true;
+        if (typeof arg4 === 'number') {
+          timeout = arg4 as number;
+          tag = arg5;
+        } else if (arg4 !== undefined && arg4 !== null) {
+          const opt = arg4 as ItOptions;
+          timeout = opt.timeout;
+          tag = opt.tag;
+          isParallelizable = opt.parallelizable !== false;
+        }
+        // Downward propagation: ancestor suite parallelizable:false forces spec serial.
+        for (const openSuite of sService.suitesStack) {
+          if (openSuite.isParallelizable === false) {
+            isParallelizable = false;
+            break;
+          }
+        }
         let isFilter = new NestFilter().filterNestName(
           sService.targetSuiteArray,
           sService.targetSpecArray,
@@ -124,7 +156,9 @@ class SpecService {
             const fn = func as () => void;
             processedFunc = processFunc(coreContext, fn, timeout);
           }
-          const spec = new StaticSpec({ description: desc, fi: filter, asyncFn: processedFunc });
+          const spec = new StaticSpec({
+            description: desc, fi: filter, asyncFn: processedFunc, isParallelizable: isParallelizable
+          });
           if (this.isSkipSpec) {
             spec.isSkip = true;
             spec.skipReason = this.specSkipReason;
@@ -204,8 +238,8 @@ class SpecService {
     const _this = this;
     return {
       name: 'SpecService',
-      it: (desc: string, filter: int, func: ItfnType, timeout?: number, tag?: string) => {
-        return _this.it(desc, filter, func, timeout, tag);
+      it: (desc: string, filter: int, func: ItfnType, arg4?: number | ItOptions, arg5?: string) => {
+        return _this.it(desc, filter, func, arg4, arg5);
       },
       xit: (desc: string, filter: int, func: ItfnType, reason: string) => {
         return _this.xit(desc, filter, func, reason);

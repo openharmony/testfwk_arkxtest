@@ -19,6 +19,7 @@ import { ClassFilter, NotClassFilter, SuiteAndItNameFilter, TestTypesFilter, Nes
 import { TAG, TESTTYPE, LEVEL, SIZE, KEYSET } from '../../Constant';
 import { ConfigIf, ServiceAttrIF, FilterParamIF } from '../../interface';
 import { SuiteService } from '../service/SuiteService';
+import { ParallelConfig } from './ParallelConfig';
 const STRESS_RULE = new RegExp('^[1-9]\\d*$');
 
 class ConfigService {
@@ -45,6 +46,8 @@ class ConfigService {
   public coreContext: Core;
   private filterParam: FilterParamIF | null;
   public testTag: Array<Array<string>> = []
+  // Concurrent execution config
+  public parallel: ParallelConfig = new ParallelConfig();
   constructor(attr: ServiceAttrIF) {
     this.id = attr.id;
     this.random = false;
@@ -233,6 +236,18 @@ class ConfigService {
       }
       if (params.runSkipped) {
         this.runSkipped = params.runSkipped as string;
+      }
+      // Concurrent execution mode: -s executeMode serial|parallel
+      if (params.executeMode !== undefined && params.executeMode !== null) {
+        this.parallel.setExecuteMode(params.executeMode as string);
+      }
+      // -s maxConcurrency N
+      if (params.maxConcurrency !== undefined && params.maxConcurrency !== '' && params.maxConcurrency !== null) {
+        this.parallel.setMaxConcurrency(params.maxConcurrency as string);
+      }
+      // -s workerNum N (independent from maxConcurrency; controls Worker thread count)
+      if (params.workerNum !== undefined && params.workerNum !== '' && params.workerNum !== null) {
+        this.parallel.setWorkerNum(params.workerNum as string);
       }
       this.random = params.random === 'true' ? true : false;
       this.filterParam = {
@@ -492,6 +507,12 @@ class ConfigService {
           targetParams.runSkipped = parameters[key];
         } else if (newKey === 'tag') {
           targetParams.tag = parameters[key];
+        } else if (newKey === 'executeMode') {
+          targetParams.executeMode = parameters[key];
+        } else if (newKey === 'maxConcurrency') {
+          targetParams.maxConcurrency = parameters[key];
+        } else if (newKey === 'workerNum') {
+          targetParams.workerNum = parameters[key];
         }
       }
     }

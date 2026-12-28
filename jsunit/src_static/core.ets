@@ -24,7 +24,7 @@ import { ReportService } from './module/service/ReportService';
 import { OhReport } from './module/report/OhReport';
 import { ExpectExtend } from './module/assert/ExpectExtend';
 import { SpecEvent, TaskEvent, SuiteEvent } from './module/service/event';
-import { ApiIF } from './interface';
+import { ApiIF, SuiteOptions, ItOptions } from './interface';
 import { AnyType, HookFuncType, ItfnType } from './module/types/common';
 /**
  * core service for execute testcase.
@@ -50,7 +50,7 @@ class Core {
 
   public services: Map<string, Map<string, ServiceType>>;
   public events: Map<string, Map<string, EventType>>;
-  public describe: (desc: string, func: () => void) => void;
+  public describe: (desc: string, optionsOrFunc: SuiteOptions | (() => void), func?: (() => void)) => void;
   public xdescribe: (desc: string, func: () => void, reason: string) => void;
   public beforeItSpecified: (itDescs: string | string[], func: HookFuncType) => void;
   public afterItSpecified: (itDescs: string | string[], func: HookFuncType) => void;
@@ -60,7 +60,7 @@ class Core {
   public afterAll: (func: HookFuncType) => void;
   public afterEach: (func: HookFuncType) => void;
   public afterEachIt: (func: HookFuncType) => void;
-  public it: (desc: string, filter: int, func: ItfnType, timeout?: number, tag?: string) => void;
+  public it: (desc: string, filter: int, func: ItfnType, arg4?: number | ItOptions, arg5?: string) => void;
   public xit: (desc: string, filter: int, func: ItfnType, reason: string) => void;
   public expect: ((actualValue?: AnyType) => AssertMatcher) | null;
   public specEvent: SpecEvent;
@@ -71,7 +71,7 @@ class Core {
   constructor() {
     this.services = new Map<string, Map<string, ServiceType>>();
     this.events = new Map<string, Map<string, EventType>>();
-    this.describe = (desc: string, func: () => void): void => {};
+    this.describe = (desc: string, optionsOrFunc: SuiteOptions | (() => void), func?: (() => void)): void => {};
     this.xdescribe = (desc: string, func: () => void, reason: string) => {};
     this.beforeItSpecified = (itDescs: string | string[], func: HookFuncType) => { };
     this.afterItSpecified = (itDescs: string | string[], func: HookFuncType) => { };
@@ -81,7 +81,7 @@ class Core {
     this.afterAll = (func: HookFuncType) => { };
     this.afterEach = (func: HookFuncType) => { };
     this.afterEachIt = (func: HookFuncType) => { };
-    this.it = (desc: string, filter: int, func: ItfnType, timeout?: number, tag?: string) => { };
+    this.it = (desc: string, filter: int, func: ItfnType, arg4?: number | ItOptions, arg5?: string) => { };
     this.xit = (desc: string, filter: int, func: ItfnType, reason: string) => { };
     this.expect = null;
     this.specEvent = new SpecEvent({ id: '' });

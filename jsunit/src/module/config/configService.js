@@ -14,6 +14,7 @@
  */
 
 import { ClassFilter, NotClassFilter, SuiteAndItNameFilter, TestTypesFilter, NestFilter } from './Filter';
+import ParallelConfig from './ParallelConfig';
 import { TAG, TESTTYPE, LEVEL, SIZE, KEYSET } from '../../Constant';
 const STRESS_RULE = /^[1-9]\d*$/;
 
@@ -41,6 +42,8 @@ class ConfigService {
         this.filterXdescribe = [];
         this.testTag = [];
         this.enableFailureCapture = false;
+        // Concurrent execution config (delegated to ParallelConfig)
+        this.parallel = new ParallelConfig();
     }
 
     init(coreContext) {
@@ -160,27 +163,9 @@ class ConfigService {
         this.basicParamValidCheck(params);
         this.filterParamValidCheck(params);
         try {
-            this.class = params.class;
-            this.notClass = params.notClass;
-            this.flag = params.flag || { flag: false };
-            this.suite = params.suite;
-            this.itName = params.itName;
-            this.filter = params.filter;
-            this.testType = params.testType;
-            this.level = params.level;
-            this.size = params.size;
-            this.timeout = params.timeout;
-            this.dryRun = params.dryRun;
-            this.breakOnError = params.breakOnError;
-            this.random = params.random === 'true' ? true : false;
-            this.stress = params.stress;
-            this.coverage = params.coverage;
-            this.skipMessage = params.skipMessage;
-            this.runSkipped = params.runSkipped;
-            if (params.snapshotWhenFail === 'true') {
-                this.enableFailureCapture = true;
-                console.info(`${TAG}Failure capture enabled by command line parameter`);
-            }
+            this.assignBasicParams(params);
+            this.parseExecuteMode(params);
+            this.parseConcurrency(params);
             this.filterParam = {
                 testType: TESTTYPE,
                 level: LEVEL,
@@ -190,6 +175,50 @@ class ConfigService {
             this.setTestTag(params.tag);
         } catch (err) {
             console.info(`${TAG}setConfig error: ${err.message}`);
+        }
+    }
+
+    // Assigns basic params from config to fields.
+    assignBasicParams(params) {
+        this.class = params.class;
+        this.notClass = params.notClass;
+        this.flag = params.flag || { flag: false };
+        this.suite = params.suite;
+        this.itName = params.itName;
+        this.filter = params.filter;
+        this.testType = params.testType;
+        this.level = params.level;
+        this.size = params.size;
+        this.timeout = params.timeout;
+        this.dryRun = params.dryRun;
+        this.breakOnError = params.breakOnError;
+        this.random = params.random === 'true' ? true : false;
+        this.stress = params.stress;
+        this.coverage = params.coverage;
+        this.skipMessage = params.skipMessage;
+        this.runSkipped = params.runSkipped;
+        if (params.snapshotWhenFail === 'true') {
+            this.enableFailureCapture = true;
+            console.info(`${TAG}Failure capture enabled by command line parameter`);
+        }
+    }
+
+    // Parses -s executeMode parameter.
+    parseExecuteMode(params) {
+        // Concurrent execution mode parameter parsing
+        // -s executeMode serial|parallel
+        this.parallel.setExecuteMode(params.executeMode);
+    }
+
+    // Parses -s maxConcurrency and -s workerNum parameters.
+    parseConcurrency(params) {
+        // -s maxConcurrency N: Promise pool size (it-level only), default 5
+        if (params.maxConcurrency !== undefined && params.maxConcurrency !== '' && params.maxConcurrency !== null) {
+            this.parallel.setMaxConcurrency(params.maxConcurrency);
+        }
+        // -s workerNum N: Worker thread count (worker mode), default 8
+        if (params.workerNum !== undefined && params.workerNum !== '' && params.workerNum !== null) {
+            this.parallel.setWorkerNum(params.workerNum);
         }
     }
 

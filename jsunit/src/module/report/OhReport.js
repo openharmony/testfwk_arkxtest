@@ -17,6 +17,8 @@ import SysTestKit from '../kit/SysTestKit';
 import { collectCoverageData } from '../coverage/coverageCollect';
 import { TAG, PrintTag } from '../../Constant';
 
+const FLUSH_THRESHOLD = 500;
+
 class OhReport {
   constructor(attr) {
     this.delegator = attr.delegator;
@@ -25,6 +27,9 @@ class OhReport {
     this.index = 0;
     this.duration = 0;
     this.currentThreadName = 'mainThread';
+    // Parallel worker buffering (merged from source)
+    this.isParallelWorker = false;
+    this.reportBuffer = []; // [{type, suiteDesc, specIndex, messages, result, duration, skipReason}, ...]
   }
 
   init(coreContext) {
@@ -36,6 +41,36 @@ class OhReport {
     }
   }
 
+  // Main thread explicitly calls this to enable parallel buffering mode
+  setParallelMode(enabled) {
+    this.isParallelWorker = enabled;
+    if (enabled) {
+        this.reportBuffer = [];
+        this.index = 0; // reset sequence number
+    }
+  }
+
+  // Segmented flush: when buffer reaches FLUSH_THRESHOLD, send partial results
+  // to main thread via workerPort.postMessage to bound memory usage.
+  maybeFlushBuffer() {
+    if (!this.isParallelWorker) {
+      return;
+    }
+    if (this.reportBuffer.length < FLUSH_THRESHOLD) {
+      return;
+    }
+    if (SysTestKit.workerPort === null || SysTestKit.workerPort === undefined) {
+      return;
+    }
+    const flushed = this.reportBuffer.splice(0, FLUSH_THRESHOLD);
+    const partialData = {
+      currentThreadName: this.currentThreadName,
+      partialResults: flushed,
+      isPartial: true
+    };
+    SysTestKit.workerPort.postMessage(partialData);
+  }
+
   taskStart() {
   }
 
@@ -44,42 +79,61 @@ class OhReport {
     if (this.abilityDelegatorArguments !== null) {
       this.taskDoneTime = new Date().getTime();
       const configService = this.coreContext.getDefaultService('config');
-      const suiteService = this.coreContext.getDefaultService('suite');
-      const specService = this.coreContext.getDefaultService('spec');
       if (configService['coverage'] === 'true') {
         await collectCoverageData();
       }
-      let message = '\n' + `${PrintTag.OHOS_REPORT_RESULT}: stream=Tests run: ` + summary.total + ', Failure: ' + summary.failure;
-      message += ', Error: ' + summary.error;
-      message += ', Pass: ' + summary.pass;
-      message += ', Ignore: ' + summary.ignore;
-      if (specService.skipSpecNum > 0) {
-        message += ', SkipSpec: ' + specService.skipSpecNum;
-      }
-      message += '\n' + `${PrintTag.OHOS_REPORT_CODE}: ` + (summary.failure > 0 ? -1 : 0) + '\n';
-      let isHasError = summary.failure > 0 || summary.error > 0;
-      let config = this.coreContext.getDefaultService('config');
-      if (config.isBreakOnError() && isHasError) {
-        // 未执行全部说明
-        message += '\n' + `${PrintTag.OHOS_REPORT_RESULT}: breakOnError model, Stopping whole test suite if one specific test case failed or error` + '\n';
-      }
-      message += `${PrintTag.OHOS_REPORT_STATUS}: taskconsuming=` + summary.duration + '\n';
+      let message = this.buildTaskDoneMessage(summary);
       console.info(`${message}`);
-      await SysTestKit.print(message);
+      if (this.isParallelWorker) {
+        // Parallel worker mode: buffer summary message, don't print directly, wait for main thread to replay in order
+        this.reportBuffer.push({ type: 'taskDone', messages: [message] });
+        this.maybeFlushBuffer();
+      } else {
+        await SysTestKit.print(message);
+      }
     }
     if (SysTestKit.workerPort === null || SysTestKit.workerPort === undefined) {
-      // 主线程执行完成 结束任务。
+      // Main thread execution complete, finish task.
       console.info(`${TAG}report print success`);
       this.delegator.finishTest('your test finished!!!', 0, () => { });
     } else {
-      // worker线程执行完成将数据发送到主线程中。
-      let sendData = {
-        currentThreadName: this.currentThreadName,
-        summary: summary
-      };
-      console.info(`${TAG}, send data to mainThread, ${this.currentThreadName}, ${JSON.stringify(sendData)}`);
-      SysTestKit.workerPort.postMessage(sendData);
+      // Worker thread execution complete, send data to main thread.
+      this.sendWorkerResults(summary);
     }
+  }
+
+  // Builds the taskDone summary message string.
+  buildTaskDoneMessage(summary) {
+    const specService = this.coreContext.getDefaultService('spec');
+    let message = '\n' + `${PrintTag.OHOS_REPORT_RESULT}: stream=Tests run: ` + summary.total + ', Failure: ' + summary.failure;
+    message += ', Error: ' + summary.error;
+    message += ', Pass: ' + summary.pass;
+    message += ', Ignore: ' + summary.ignore;
+    if (specService.skipSpecNum > 0) {
+      message += ', SkipSpec: ' + specService.skipSpecNum;
+    }
+    message += '\n' + `${PrintTag.OHOS_REPORT_CODE}: ` + (summary.failure > 0 ? -1 : 0) + '\n';
+    let isHasError = summary.failure > 0 || summary.error > 0;
+    let config = this.coreContext.getDefaultService('config');
+    if (config.isBreakOnError() && isHasError) {
+      // breakOnError mode description
+      message += '\n' + `${PrintTag.OHOS_REPORT_RESULT}: breakOnError model, Stopping whole test suite if one specific test case failed or error` + '\n';
+    }
+    message += `${PrintTag.OHOS_REPORT_STATUS}: taskconsuming=` + summary.duration + '\n';
+    return message;
+  }
+
+  // Sends buffered results to main thread via postMessage.
+  sendWorkerResults(summary) {
+    let sendData = {
+      currentThreadName: this.currentThreadName,
+      summary: summary
+    };
+    if (this.isParallelWorker) {
+      sendData.reportBuffer = this.reportBuffer;
+      sendData.assignedSuites = this.coreContext.getDefaultService('config').parallel.assignedSuites || [];
+    }
+    SysTestKit.workerPort.postMessage(sendData);
   }
 
   incorrectFormat() {
@@ -99,32 +153,39 @@ class OhReport {
       });
     }
   }
-  async suiteStart() {
+
+  async suiteStart(suiteItem) {
     if (this.abilityDelegatorArguments !== null) {
+      const suite = suiteItem || this.suiteService.getCurrentRunningSuite();
       let specArr = [];
-      this.suiteService.getAllChildSuiteNum(this.suiteService.getCurrentRunningSuite(), specArr);
+      this.suiteService.getAllChildSuiteNum(suite, specArr);
       let message = '\n' + `${PrintTag.OHOS_REPORT_SUM}: ` + specArr.length;
-      this.suiteService.setCurrentRunningSuiteDesc(this.suiteService.getRootSuite(), this.suiteService.getCurrentRunningSuite(), '');
+      this.suiteService.setCurrentRunningSuiteDesc(this.suiteService.getRootSuite(), suite, '');
       message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: class=` + this.suiteService.getCurrentRunningSuiteDesc() + '\n';
-      if (this.suiteService.currentRunningSuite.isSkip) {
-        message += `${PrintTag.OHOS_REPORT_STATUS}: skipReason=` + this.suiteService.currentRunningSuite.skipReason + '\n';
+      if (suite.isSkip) {
+        message += `${PrintTag.OHOS_REPORT_STATUS}: skipReason=` + suite.skipReason + '\n';
       }
       if (SysTestKit.workerPort !== null) {
         message += `${PrintTag.OHOS_REPORT_STATUS}: currentWorkerName=` + this.currentThreadName;
       }
       console.info(`${message}`);
-      await SysTestKit.print(message);
-      console.info(`${TAG}${this.suiteService.getCurrentRunningSuite().description} suiteStart print success`);
+      if (this.isParallelWorker) {
+        this.reportBuffer.push({ type: 'suiteStart', suiteDesc: this.suiteService.getCurrentRunningSuiteDesc(), messages: [message] });
+        this.maybeFlushBuffer();
+      } else {
+        await SysTestKit.print(message);
+      }
+      console.info(`${TAG}${suite.description} suiteStart print success`);
     }
   }
 
-  async suiteDone() {
+  async suiteDone(suiteItem) {
     if (this.abilityDelegatorArguments !== null) {
-      const currentRunningSuite = this.suiteService.getCurrentRunningSuite();
+      const currentRunningSuite = suiteItem || this.suiteService.getCurrentRunningSuite();
       this.suiteService.setCurrentRunningSuiteDesc(this.suiteService.getRootSuite(), currentRunningSuite, '');
       let message = '\n' + `${PrintTag.OHOS_REPORT_STATUS}: class=` + this.suiteService.getCurrentRunningSuiteDesc();
-      if (this.suiteService.currentRunningSuite.isSkip && this.suiteService.currentRunningSuite.skipReason !== '') {
-        message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: skipReason=` + this.suiteService.currentRunningSuite.skipReason;
+      if (currentRunningSuite.isSkip && currentRunningSuite.skipReason !== '') {
+        message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: skipReason=` + currentRunningSuite.skipReason;
       }
       const isPromiseError = currentRunningSuite.isPromiseError;
       if (isPromiseError) {
@@ -139,38 +200,55 @@ class OhReport {
         message += `${PrintTag.OHOS_REPORT_STATUS}: currentWorkerName=` + this.currentThreadName;
       }
       console.info(`${message}`);
-      await SysTestKit.print(message);
+      if (this.isParallelWorker) {
+        this.reportBuffer.push({ type: 'suiteDone', suiteDesc: this.suiteService.getCurrentRunningSuiteDesc(), messages: [message] });
+        this.maybeFlushBuffer();
+      } else {
+        await SysTestKit.print(message);
+      }
       console.info(`${TAG}${currentRunningSuite.description} suiteDone print success`);
     }
   }
 
-  async specStart() {
+  async specStart(specItem) {
     if (this.abilityDelegatorArguments !== null) {
-      let message = '\n' + `${PrintTag.OHOS_REPORT_STATUS}: class=` + this.suiteService.getCurrentRunningSuiteDesc();
+      const spec = specItem || this.specService.currentRunningSpec;
+      const suiteDesc = (specItem && specItem._suiteDesc) ? specItem._suiteDesc : this.suiteService.getCurrentRunningSuiteDesc();
+      let message = '\n' + `${PrintTag.OHOS_REPORT_STATUS}: class=` + suiteDesc;
       message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: current=` + (++this.index);
+      spec._reportIndex = this.index;
       message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: id=JS`;
       message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: numtests=` + this.specService.getTestTotal();
       message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: stream=`;
-      message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: test=` + this.specService.currentRunningSpec.description;
+      message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: test=` + spec.description;
       message += '\n' + `${PrintTag.OHOS_REPORT_STATUS_CODE}: 1` + '\n';
-      if (this.specService.currentRunningSpec.isSkip) {
-        message += `${PrintTag.OHOS_REPORT_STATUS}: skipReason=` + this.specService.currentRunningSpec.skipReason + '\n';
+      if (spec.isSkip) {
+        message += `${PrintTag.OHOS_REPORT_STATUS}: skipReason=` + spec.skipReason + '\n';
       }
       if (SysTestKit.workerPort !== null) {
         message += `${PrintTag.OHOS_REPORT_STATUS}: currentWorkerName=` + this.currentThreadName;
       }
       console.info(`${message}`);
-      await SysTestKit.print(message);
-      console.info(`${TAG}${this.specService.currentRunningSpec.description} specStart start print success`);
+      if (this.isParallelWorker) {
+        console.info(`${TAG}  OhReport.specStart BUFFER suiteDesc="${suiteDesc}", spec="${spec.description}"`);
+        this.reportBuffer.push({ type: 'specStart', suiteDesc: suiteDesc, messages: [message] });
+        this.maybeFlushBuffer();
+      } else {
+        await SysTestKit.print(message);
+      }
+      console.info(`${TAG}${spec.description} specStart start print success`);
     }
   }
 
+  // Builds spec result message (stack, code, resultCode) from spec status.
   buildSpecResultMessage(spec) {
     let messageStack = '';
     let messageCode = '';
+    let resultCode = 0;
     const MAX_MESSAGE_LENGTH = 9000;
     if (!spec) {
       messageCode = '\n';
+      resultCode = -3;
     } else if (spec.error) {
       let errorMessage = spec.error?.message?.slice(0, MAX_MESSAGE_LENGTH);
       let expectMessage = spec.expectMsg !== '' ?
@@ -178,6 +256,7 @@ class OhReport {
         `Error in ${spec.description}, ${errorMessage}`;
       messageStack = `${PrintTag.OHOS_REPORT_STATUS}: stack=` + spec.error?.stack?.slice(0, -1);
       messageCode = `${PrintTag.OHOS_REPORT_STATUS}: stream=${expectMessage}\n${PrintTag.OHOS_REPORT_STATUS}: test=${spec.description}\n${PrintTag.OHOS_REPORT_STATUS_CODE}: -1\n`;
+      resultCode = -1;
     } else if (spec.fail) {
       let failMessage = spec.fail?.message?.slice(0, MAX_MESSAGE_LENGTH);
       let expectMessage = spec.expectMsg !== '' ?
@@ -185,19 +264,23 @@ class OhReport {
         `Error in ${spec.description}, ${failMessage}`;
       messageStack = `${PrintTag.OHOS_REPORT_STATUS}: stack=` + spec.fail?.stack?.slice(0, -1);
       messageCode = `${PrintTag.OHOS_REPORT_STATUS}: stream=${expectMessage}\n${PrintTag.OHOS_REPORT_STATUS}: test=${spec.description}\n${PrintTag.OHOS_REPORT_STATUS_CODE}: -2\n`;
+      resultCode = -2;
     } else if (spec.isSkip) {
       messageStack = `${PrintTag.OHOS_REPORT_STATUS}: stream=`;
       messageCode = `${PrintTag.OHOS_REPORT_STATUS}: test=${spec.description}\n${PrintTag.OHOS_REPORT_STATUS_CODE}: -3\n${PrintTag.OHOS_REPORT_STATUS}: skipReason=${spec.skipReason}\n`;
+      resultCode = -3;
     } else {
       messageStack = `${PrintTag.OHOS_REPORT_STATUS}: stream=`;
       messageCode = `${PrintTag.OHOS_REPORT_STATUS}: test=${spec.description}\n${PrintTag.OHOS_REPORT_STATUS_CODE}: 0\n`;
+      resultCode = 0;
     }
-    return { messageStack, messageCode };
+      return { messageStack, messageCode, resultCode };
   }
 
+  // Appends hookError messages for a spec into a single string.
   appendHookErrors(spec) {
     let result = '';
-    if (spec.hookError.length > 0) {
+    if (spec && spec.hookError && spec.hookError.length > 0) {
       for (const hookErr of spec.hookError) {
         result += `${PrintTag.OHOS_REPORT_STATUS}: hookError=` + hookErr?.message + '\n';
       }
@@ -205,14 +288,15 @@ class OhReport {
     return result;
   }
 
-  async specDone() {
+  async specDone(specItem) {
     if (this.abilityDelegatorArguments !== null) {
-      let message = '\n' + `${PrintTag.OHOS_REPORT_STATUS}: class=` + this.suiteService.getCurrentRunningSuiteDesc();
-      message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: current=` + (this.index);
+      const spec = specItem || this.specService.currentRunningSpec;
+      const suiteDesc = (specItem && specItem._suiteDesc) ? specItem._suiteDesc : this.suiteService.getCurrentRunningSuiteDesc();
+      let message = '\n' + `${PrintTag.OHOS_REPORT_STATUS}: class=` + suiteDesc;
+      message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: current=` + (spec._reportIndex || this.index);
       message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: id=JS`;
       message += '\n' + `${PrintTag.OHOS_REPORT_STATUS}: numtests=` + this.specService.getTestTotal();
-      const spec = this.specService.currentRunningSpec;
-      let { messageStack, messageCode } = this.buildSpecResultMessage(spec);
+      let { messageStack, messageCode, resultCode } = this.buildSpecResultMessage(spec);
       if (spec) {
         messageCode += `${PrintTag.OHOS_REPORT_STATUS}: consuming=` + spec.duration + '\n';
         messageCode += this.appendHookErrors(spec);
@@ -223,12 +307,21 @@ class OhReport {
       console.info(`${message}`);
       console.info(`\n${messageStack}`);
       console.info(`\n${messageCode}`);
-      await SysTestKit.print(message);
-      await SysTestKit.print(messageStack);
-      await SysTestKit.print(messageCode);
-      if (spec) {
-        console.info(`${TAG}${spec.description} specDone end print success`);
+      if (this.isParallelWorker) {
+        console.info(`${TAG}  OhReport.specDone BUFFER suiteDesc="${suiteDesc}", spec="${spec.description}", resultCode=${resultCode}`);
+        this.reportBuffer.push({
+          type: 'specDone',
+          suiteDesc: suiteDesc,
+          messages: [message, messageStack, messageCode],
+          resultCode: resultCode
+        });
+        this.maybeFlushBuffer();
+      } else {
+        await SysTestKit.print(message);
+        await SysTestKit.print(messageStack);
+        await SysTestKit.print(messageCode);
       }
+      console.info(`${TAG}${spec.description} specDone end print success`);
     }
   }
 }

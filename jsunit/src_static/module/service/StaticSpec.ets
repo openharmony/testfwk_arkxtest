@@ -37,6 +37,8 @@ class StaticSpec {
   public expectMsg: string;
   public duration: number;
   public startTime: number;
+  public isParallelizable: boolean;
+  public reportIndex: int;
   constructor(attrs: StaticSpecIF) {
     this.description = attrs.description;
     this.fi = attrs.fi;
@@ -50,6 +52,8 @@ class StaticSpec {
     this.isSkip = false;
     this.skipReason = '';
     this.expectMsg = '';
+    this.isParallelizable = attrs.isParallelizable !== false;
+    this.reportIndex = 0;
     const fn = attrs.fn;
     if (fn) {
       this.fn = fn;

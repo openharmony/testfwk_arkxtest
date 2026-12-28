@@ -97,5 +97,8 @@ export const KEYSET = [
     'level', 'testType', 'size', 'timeout', 'dryRun', 'random',
     'breakOnError', 'stress', 'coverage', 'skipMessage', 'runSkipped',
     '-s tag', 'tag',
-    '-s snapshotWhenFail', 'snapshotWhenFail'
+    '-s snapshotWhenFail', 'snapshotWhenFail',
+    '-s executeMode', 'executeMode',
+    '-s maxConcurrency', 'maxConcurrency',
+    '-s workerNum', 'workerNum',
 ];

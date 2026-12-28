@@ -168,4 +168,9 @@ export class Hypium {
   static unregisterAssert(customAssertion: string | Function): void
   static hypiumWorkerTest(abilityDelegator: Object, abilityDelegatorArguments: Object, testsuite: Function, workerPort: Object): void;
   static hypiumInitWorkers(abilityDelegator: Object, scriptURL: string, workerNum: number, params: Object): void;
+  // 并行 Worker 端的执行入口（Worker 脚本中调用）
+  static hypiumParallelWorkerTest(
+    abilityDelegator: Object, abilityDelegatorArguments: Object, testsuite: Function,
+    workerPort: Object, assignedSuites: number[]
+  ): void;
 }

@@ -155,7 +155,7 @@ function processFunc(coreContext, func, itTimeout) {
     let funcLen = func.length;
     let processedFunc;
     const config = coreContext.getDefaultService('config');
-    const runnerTimeout = + (config.timeout === undefined ? 5000 : config.timeout);
+    const runnerTimeout = + (config.timeout === undefined || config.timeout === null ? 5000 : config.timeout);
     let timeout = runnerTimeout;
     if (itTimeout !== undefined) {
         if (Number.isFinite(itTimeout) && itTimeout > 0) {
@@ -206,8 +206,39 @@ class SuiteService {
         this.suiteSkipReason = null;
     }
 
-    describe(desc, func) {
+    // Parses describe options (parallelizable).
+    parseDescribeOptions(optionsOrFunc, func) {
+        // Parameter type detection: support both describe(desc, func) and describe(desc, options, func)
+        let options = {};
+        let callback = func;
+        if (typeof optionsOrFunc === 'function') {
+            // Legacy signature: describe(desc, func)
+            callback = optionsOrFunc;
+        } else if (typeof optionsOrFunc === 'object' && optionsOrFunc !== null) {
+            // New signature: describe(desc, options, func)
+            options = optionsOrFunc;
+        }
+        return { options, callback };
+    }
+
+    // Applies parallelizable option to suite.
+    applySuiteParallelizableOption(suite, options, desc) {
+        // Parse options.parallelizable
+        if (options.parallelizable === true) {
+            suite.isParallelizable = true;
+            console.info(`${TAG}describe "${desc}" marked as parallelizable`);
+        } else if (options.parallelizable === false) {
+            suite.isParallelizable = false;
+            console.info(`${TAG}describe "${desc}" marked as not parallelizable`);
+        }
+    }
+
+    // Supports two signatures:
+    //   describe(desc, func)                  — legacy
+    //   describe(desc, options, func)         — with { parallelizable } options
+    describe(desc, optionsOrFunc, func) {
         const configService = this.coreContext.getDefaultService('config');
+        const { options, callback } = this.parseDescribeOptions(optionsOrFunc, func);
         if (this.suitesStack.some(suite => { return suite.description === desc })) {
             console.error(`${TAG} Loop nesting occurs : ${desc}`);
             this.suiteSkipReason = '';
@@ -224,13 +255,14 @@ class SuiteService {
             }
         }
         const suite = new SuiteService.Suite({ description: desc });
+        this.applySuiteParallelizableOption(suite, options, desc);
         if (this.isSkipSuite) {
             suite.isSkip = true;
             suite.skipReason = this.suiteSkipReason;
         }
         this.suiteSkipReason = '';
         this.isSkipSuite = false;
-        if (typeof this.coreContext.getServices('dataDriver') !== 'undefined' && configService['dryRun'] !== 'true') {
+        if (typeof this.coreContext.getServices('dataDriver') !== 'undefined' && configService.dryRun !== 'true') {
             let suiteStress = this.coreContext.getServices('dataDriver').dataDriver.getSuiteStress(desc);
             for (let i = 1; i < suiteStress; i++) {
                 this.currentRunningSuite.childSuites.push(suite);
@@ -239,7 +271,7 @@ class SuiteService {
         this.currentRunningSuite.childSuites.push(suite);
         this.currentRunningSuite = suite;
         this.suitesStack.push(suite);
-        const res = func.call();
+        const res = callback.call();
         if (Object.prototype.toString.call(res) === '[object Promise]') {
             suite.isPromiseError = true;
         }
@@ -403,8 +435,14 @@ class SuiteService {
         }
         if (suite.specs.length > 0) {
             const specService = coreContext.getDefaultService('spec');
+            const suiteSvc = coreContext.getDefaultService('suite');
             for (const specItem of suite.specs) {
                 specService.setCurrentRunningSpec(specItem);
+                if (suiteSvc) {
+                    suiteSvc.setCurrentRunningSuite(suite);
+                    suiteSvc.setCurrentRunningSuiteDesc(suiteSvc.getRootSuite(), suite, '');
+                }
+                specItem._suiteDesc = suiteSvc ? suiteSvc.getCurrentRunningSuiteDesc() : suite.description;
                 if (error instanceof AssertException) {
                     specItem.fail = error;
                 } else {
@@ -431,7 +469,14 @@ class SuiteService {
         let isBreaKOnError = breakOnError && isError;
         // itItemList 保存当前用例执行情况, 发送到主线程用例计算最终结果
         let obj = { total: 0, failure: 0, error: 0, pass: 0, ignore: 0, duration: 0, itItemList: []};
-        for (const suiteItem of rootSuite.childSuites) {
+        let suitesToCount = rootSuite.childSuites;
+        if (configService.parallel.executeMode === 'parallel' && configService.parallel.assignedSuites && configService.parallel.assignedSuites.length > 0) {
+            const assigned = configService.parallel.assignedSuites;
+            suitesToCount = rootSuite.childSuites.filter(
+                (suite, i) => assigned.indexOf(i) !== -1
+            );
+        }
+        for (const suiteItem of suitesToCount) {
             this.traversalResults(suiteItem, obj, isBreaKOnError);
         }
         obj.ignore = obj.total - obj.pass - obj.failure - obj.error;
@@ -529,8 +574,28 @@ class SuiteService {
         }
     }
 
+    // Get all top-level suite description names (for logging)
+    getAllTopLevelSuiteDescs() {
+        return this.rootSuite.childSuites
+            .map(suite => suite.description)
+            .filter(desc => desc !== '');
+    }
+
+    // Get all top-level suite indices (for parallel distribution — index-based, not name-based)
+    getAllTopLevelSuiteIndices() {
+        const indices = [];
+        for (let i = 0; i < this.rootSuite.childSuites.length; i++) {
+            if (this.rootSuite.childSuites[i].description !== '') {
+                indices.push(i);
+            }
+        }
+        return indices;
+    }
+
     execute() {
         const configService = this.coreContext.getDefaultService('config');
+        console.info(`${TAG} SuiteService.execute: executeMode=${configService.parallel.executeMode}, assignedSuites=${JSON.stringify(configService.parallel.assignedSuites)}`);
+        console.info(`${TAG}  SuiteService.execute ENTER`);
         if (configService.filterValid.length !== 0) {
             this.coreContext.fireEvents('task', 'incorrectFormat');
             return;
@@ -548,18 +613,65 @@ class SuiteService {
         console.info(`${TAG} rootSuite:` + JSON.stringify(this.rootSuite));
         let asyncExecute = async () => {
             await this.coreContext.fireEvents('task', 'taskStart');
-            await this.rootSuite.asyncRun(this.coreContext);
+            console.info(`${TAG}  SuiteService.execute asyncExecute START`);
+            // Parallel mode: only execute suites assigned to current worker
+            if (configService.parallel.executeMode === 'parallel' && configService.parallel.assignedSuites) {
+                console.info(`${TAG}  SuiteService.execute dispatch → parallelRun (parallel mode)`);
+                await this.rootSuite.parallelRun(this.coreContext);
+            } else {
+                console.info(`${TAG}  SuiteService.execute dispatch → asyncRun (serial mode)`);
+                await this.rootSuite.asyncRun(this.coreContext);
+            }
+            console.info(`${TAG}  SuiteService.execute asyncExecute DONE`);
         };
         asyncExecute().then(async () => {
             await this.coreContext.fireEvents('task', 'taskDone');
         });
     }
 
+    // Collect top-level non-parallelizable describes.
+    // Only checks the top-level suite's own isParallelizable flag.
+    // Child suites' parallelizable:false only affects their own specs,
+    // does NOT pull the parent into the serial segment.
+    collectTopLevelNonParallelizableSuites(rootSuite, configService) {
+        const nonParallelizableTopLevel = [];
+        rootSuite.childSuites.forEach((suite, i) => {
+            if (suite.isParallelizable === false) {
+                nonParallelizableTopLevel.push(i);
+            }
+        });
+        return nonParallelizableTopLevel;
+    }
+
+    // Worker mode: main thread executes non-parallelizable describes after workers complete
+    async runSerialPhase(rootSuite, coreContext) {
+        const configService = coreContext.getDefaultService('config');
+        const specService = coreContext.getDefaultService('spec');
+        const nonParallelizableIndices = this.collectTopLevelNonParallelizableSuites(rootSuite, configService);
+        const nonParallelizableSuites = rootSuite.childSuites.filter(
+            (suite, i) => nonParallelizableIndices.indexOf(i) !== -1
+        );
+        const serialSpecs = [];
+        for (const suite of nonParallelizableSuites) {
+            this.getAllChildSuiteNum(suite, serialSpecs);
+        }
+        // totalTest is set by the caller (hypiumParallelTest) to the global spec count,
+        // do not override it here with serial-only count.
+        console.info(`${TAG} runSerialPhase: ${nonParallelizableSuites.length} suites, ${serialSpecs.length} specs`);
+        for (const suite of nonParallelizableSuites) {
+            if (configService.isBreakOnError() && specService.getStatus()) {
+                console.info(`${TAG} runSerialPhase: breakOnError triggered, stopping`);
+                break;
+            }
+            await suite.asyncRun(coreContext);
+        }
+    }
+
     apis() {
         const _this = this;
         return {
-            describe: function (desc, func) {
-                return _this.describe(desc, func);
+            describe: function (desc, optionsOrFunc, func) {
+                return _this.describe(desc, optionsOrFunc, func);
             },
             xdescribe: function (desc, func, reason) {
                 return _this.xdescribe(desc, func, reason);
@@ -609,6 +721,7 @@ SuiteService.Suite = class {
         this.hookError = null;
         this.isSkip = false;
         this.skipReason = '';
+        this.isParallelizable = true;
     }
 
     pushSpec(spec) {
@@ -670,6 +783,9 @@ SuiteService.Suite = class {
         }
         if (e instanceof AssertException) {
             specItem.fail = e;
+            if (e.expectMsg) {
+                specItem.expectMsg = e.expectMsg;
+            }
         } else if (e instanceof SkipError) {
             specItem.isSkip = true;
             specItem.skipReason = e.message;
@@ -713,37 +829,213 @@ SuiteService.Suite = class {
         }
     }
 
+    // Runs hook chain for one serial spec.
+    async runSerialSpecPhases(specItem, coreContext, specService) {
+        try {
+            // Re-bind currentRunningSpec before each phase that may invoke expect(),
+            // because concurrent suites can overwrite the shared field at their await
+            // boundaries. (describe-level concurrency fix)
+            specService.setCurrentRunningSpec(specItem);
+            await this.runBeforeItSpecified(this.beforeItSpecified, specItem);
+            specService.setCurrentRunningSpec(specItem);
+            await this.runAsyncHookFunc('beforeEachIt');
+            specService.setCurrentRunningSpec(specItem);
+            await this.runAsyncHookFunc('beforeEach');
+            specService.setCurrentRunningSpec(specItem);
+            await specItem.asyncRun(coreContext);
+        } catch (e) {
+            await this.handleSpecError(specItem, e, coreContext);
+        } finally {
+            specService.setCurrentRunningSpec(specItem);
+            await this.runAfterHooks(specItem);
+        }
+    }
+
+    // Executes one serial spec with full lifecycle. Returns true if break-on-error.
+    async runSerialSpecOnce(specItem, coreContext, specService, suiteService, isAsyncConcurrent) {
+        specService.setCurrentRunningSpec(specItem);
+        if (suiteService) {
+            suiteService.setCurrentRunningSuite(this);
+            suiteService.setCurrentRunningSuiteDesc(suiteService.getRootSuite(), this, '');
+        }
+        specItem._suiteDesc = suiteService ? suiteService.getCurrentRunningSuiteDesc() : this.description;
+        // break-on-error mode: if case has problem, return directly, don't execute subsequent it
+        let isBreakOnError = this.isRun(coreContext);
+        if (isBreakOnError) {
+            console.info('break description :' + this.description);
+            return true;
+        }
+        await coreContext.fireEvents('spec', 'specStart', specItem);
+        await this.runSerialSpecPhases(specItem, coreContext, specService);
+        specItem.setResult();
+        specService.setCurrentRunningSpec(specItem);
+        if (suiteService) {
+            suiteService.setCurrentRunningSuite(this);
+            suiteService.setCurrentRunningSuiteDesc(suiteService.getRootSuite(), this, '');
+        }
+        console.info(`${TAG} asyncRunSpecs:specDone 1`);
+        await coreContext.fireEvents('spec', 'specDone', specItem);
+        console.info(`${TAG} asyncRunSpecs:specDone end`);
+        // In async concurrent mode, do NOT clear currentRunningSpec to null:
+        // another concurrent suite's expect() may still read it. Leaving it pointing
+        // to the most recent spec avoids null-deref crashes; cross-suite misattribution
+        // is an accepted limitation of describe-level concurrency (see experience memory).
+        if (!isAsyncConcurrent) {
+            specService.setCurrentRunningSpec(null);
+        }
+        console.info(`${TAG} asyncRunSpecs end`);
+        return false;
+    }
+
+    // Serial segment: execute non-parallelizable specs in order.
+    async runSerialSpecSegment(serialSpecs, coreContext, specService, suiteService, isAsyncConcurrent) {
+        // 2. Serial segment: execute all non-parallelizable specs in order
+        for (let specItem of serialSpecs) {
+            const shouldBreak = await this.runSerialSpecOnce(specItem, coreContext, specService, suiteService, isAsyncConcurrent);
+            if (shouldBreak) {
+                break;
+            }
+        }
+    }
+
     async asyncRunSpecs(coreContext) {
         const configService = coreContext.getDefaultService('config');
+        // it-level concurrency is enabled in 'parallel' mode (Promise pool).
+        // In 'serial' mode, all specs run serially regardless of isParallelizable flag.
+        const enableItConcurrency = (configService.parallel.executeMode === 'parallel');
+
+        // Group specs: concurrent (parallelizable suite + parallelizable spec) vs serial.
+        const serialSpecs = [];
+        const concurrentSpecs = [];
+        for (const specItem of this.specs) {
+            if (enableItConcurrency && this.isParallelizable !== false && specItem.isParallelizable !== false) {
+                concurrentSpecs.push(specItem);
+            } else {
+                serialSpecs.push(specItem);
+            }
+        }
+
+        console.info(`${TAG} asyncRunSpecs: suite=${this.description}, total=${this.specs.length}, serial=${serialSpecs.length}, concurrent=${concurrentSpecs.length}, enableItConcurrency=${enableItConcurrency}, specNames=${JSON.stringify(this.specs.map(s => s.description))}`);
+
         if (configService.isRandom()) {
-            this.specs.sort(function () {
+            serialSpecs.sort(function () {
+                return +('0.' + (+ new Date() + '').split('').reverse().join('')) > 0.5 ? -1 : 1;
+            });
+            concurrentSpecs.sort(function () {
                 return +('0.' + (+ new Date() + '').split('').reverse().join('')) > 0.5 ? -1 : 1;
             });
         }
+
         const specService = coreContext.getDefaultService('spec');
-        for (let specItem of this.specs) {
-            specService.setCurrentRunningSpec(specItem);
-            // 遇错即停模式,发现用例有问题，直接返回，不在执行后面的it
-            let isBreakOnError = this.isRun(coreContext);
-            if (isBreakOnError) {
-                console.info('break description :' + this.description);
-                break;
-            }
-            await coreContext.fireEvents('spec', 'specStart', specItem);
-            try {
-                await this.runBeforeItSpecified(this.beforeItSpecified, specItem);
-                await this.runAsyncHookFunc('beforeEachIt');
-                await this.runAsyncHookFunc('beforeEach');
-                await specItem.asyncRun(coreContext);
-            } catch (e) {
-                await this.handleSpecError(specItem, e, coreContext);
-            } finally {
-                await this.runAfterHooks(specItem);
-            }
-            specItem.setResult();
-            await coreContext.fireEvents('spec', 'specDone', specItem);
-            specService.setCurrentRunningSpec(null);
+        const suiteService = coreContext.getDefaultService('suite');
+        const isAsyncConcurrent = configService.parallel.executeMode === 'parallel';
+
+        // 1. Concurrent segment: same-process Promise pool (runConcurrentSpecs)
+        if (concurrentSpecs.length > 0) {
+            await this.runConcurrentSpecs(concurrentSpecs, coreContext);
         }
+
+        // 2. Serial segment: execute all non-parallelizable specs in order
+        await this.runSerialSpecSegment(serialSpecs, coreContext, specService, suiteService, isAsyncConcurrent);
+    }
+
+    // Computes it-level pool size: maxConcurrency directly (default 5), no floor division.
+    computeItPoolSize(configService) {
+        const itPoolSize = configService.parallel.maxConcurrency || 5;
+        return { itPoolSize, globalMaxConcurrency: itPoolSize };
+    }
+
+    // Runs one concurrent spec with full hook chain.
+    async runOneConcurrentSpec(specItem, idx, coreContext, specService) {
+        console.info(`${TAG} runConcurrentSpecs: launch spec[${idx}] "${specItem.description}"`);
+        // break-on-error mode: if case has problem, skip this spec
+        let breakOnError = this.isRun(coreContext);
+        if (breakOnError) {
+            console.info(`${TAG} runConcurrentSpecs: breakOnError, skip spec[${idx}] "${specItem.description}"`);
+            return;
+        }
+        specService.setCurrentRunningSpec(specItem);
+        const suiteSvc = coreContext.getDefaultService('suite');
+        if (suiteSvc) {
+            suiteSvc.setCurrentRunningSuite(this);
+            suiteSvc.setCurrentRunningSuiteDesc(suiteSvc.getRootSuite(), this, '');
+        }
+        specItem._suiteDesc = suiteSvc ? suiteSvc.getCurrentRunningSuiteDesc() : this.description;
+        await coreContext.fireEvents('spec', 'specStart', specItem);
+        try {
+            // Re-bind currentRunningSpec before each phase that may invoke expect().
+            // Concurrent specs (whether from it-level or suite-level concurrency) can
+            // overwrite the shared currentRunningSpec field at await boundaries.
+            specService.setCurrentRunningSpec(specItem);
+            await this.runBeforeItSpecified(this.beforeItSpecified, specItem);
+            specService.setCurrentRunningSpec(specItem);
+            await this.runAsyncHookFunc('beforeEachIt');
+            specService.setCurrentRunningSpec(specItem);
+            await this.runAsyncHookFunc('beforeEach');
+            specService.setCurrentRunningSpec(specItem);
+            await specItem.asyncRun(coreContext);
+        } catch (e) {
+            console.error(`${TAG} runConcurrentSpecs: spec[${idx}] "${specItem.description}" error: ${e?.stack}`);
+            await this.handleSpecError(specItem, e, coreContext);
+        } finally {
+            specService.setCurrentRunningSpec(specItem);
+            await this.runAfterHooks(specItem);
+        }
+        specItem.setResult();
+        specService.setCurrentRunningSpec(specItem);
+        if (suiteSvc) {
+            suiteSvc.setCurrentRunningSuite(this);
+            suiteSvc.setCurrentRunningSuiteDesc(suiteSvc.getRootSuite(), this, '');
+        }
+        await coreContext.fireEvents('spec', 'specDone', specItem);
+        // In concurrent mode, do NOT clear currentRunningSpec to null:
+        // another concurrent spec's expect() may still read it.
+    }
+
+    // Launches one concurrent spec as Promise with settled flag.
+    launchConcurrentSpec(specItem, idx, coreContext, specService) {
+        console.info(`${TAG} runConcurrentSpecs: LAUNCH spec[${idx}] "${specItem.description}"`);
+        const wrapped = this.runOneConcurrentSpec(specItem, idx, coreContext, specService)
+            .then(() => {
+                console.info(`${TAG} runConcurrentSpecs: spec[${idx}] "${specItem.description}" resolved`);
+                wrapped.__settled = true;
+            })
+            .catch(err => {
+                console.info(`${TAG} runConcurrentSpecs: spec[${idx}] "${specItem.description}" rejected: ${err}`);
+                wrapped.__settled = true;
+            });
+        return wrapped;
+    }
+
+    // It-level concurrency pool: executes concurrent specs via a Promise.race pool
+    // with size = maxConcurrency (default 5). Each spec runs the
+    // FULL hook chain (beforeItSpecified → beforeEachIt → beforeEach → fn → afterEach
+    // → afterEachIt → afterItSpecified), identical to serial execution. currentRunningSpec
+    // is re-bound before each await boundary to mitigate cross-spec misattribution.
+    async runConcurrentSpecs(concurrentSpecs, coreContext) {
+        const configService = coreContext.getDefaultService('config');
+        const specService = coreContext.getDefaultService('spec');
+        const { itPoolSize, globalMaxConcurrency } = this.computeItPoolSize(configService);
+
+        console.info(`${TAG} runConcurrentSpecs: total=${concurrentSpecs.length}, itPoolSize=${itPoolSize}, globalMaxConcurrency=${globalMaxConcurrency}, executeMode=${configService.parallel.executeMode}`);
+
+        // Promise.race pool scheduling
+        let index = 0;
+        let running = [];
+        const total = concurrentSpecs.length;
+
+        while (index < total || running.length > 0) {
+            while (running.length < itPoolSize && index < total) {
+                const p = this.launchConcurrentSpec(concurrentSpecs[index], index, coreContext, specService);
+                index++;
+                running.push(p);
+            }
+            if (running.length > 0) {
+                await Promise.race(running);
+                running = running.filter(p => !p.__settled);
+            }
+        }
+        console.info(`${TAG} runConcurrentSpecs: all ${total} concurrent specs done`);
     }
 
     async asyncRunChildSuites(coreContext) {
@@ -766,16 +1058,9 @@ SuiteService.Suite = class {
         }
     }
 
-    async asyncRun(coreContext) {
-        const suiteService = coreContext.getDefaultService('suite');
-        const specService = coreContext.getDefaultService('spec');
-
-        suiteService.setCurrentRunningSuite(this);
-        suiteService.suitesStack.push(this);
-        if (this.description !== '') {
-            await coreContext.fireEvents('suite', 'suiteStart', this);
-        }
-
+    // Runs beforeAll, specs, childSuites, afterAll.
+    async runSuiteHooksAndBody(coreContext, suiteService, specService) {
+        // beforeAll/afterAll 始终执行（主线程与 Worker 线程均运行各自注册的 hook）
         try {
             await this.runAsyncHookFunc('beforeAll');
         } catch (error) {
@@ -803,14 +1088,33 @@ SuiteService.Suite = class {
             this.hookError = error;
             specService.setStatus(true);
         }
+    }
+
+    async asyncRun(coreContext) {
+        const suiteService = coreContext.getDefaultService('suite');
+        const specService = coreContext.getDefaultService('spec');
+
+        console.info(`${TAG}  asyncRun ENTER suite "${this.description}", specs=${this.specs.length}, childSuites=${this.childSuites.length}`);
+
+        suiteService.setCurrentRunningSuite(this);
+        suiteService.suitesStack.push(this);
+        if (this.description !== '') {
+            suiteService.setCurrentRunningSuiteDesc(suiteService.getRootSuite(), this, '');
+            await coreContext.fireEvents('suite', 'suiteStart', this);
+        }
+
+        await this.runSuiteHooksAndBody(coreContext, suiteService, specService);
 
         if (this.description !== '') {
-            await coreContext.fireEvents('suite', 'suiteDone');
+            suiteService.setCurrentRunningSuite(this);
+            suiteService.setCurrentRunningSuiteDesc(suiteService.getRootSuite(), this, '');
+            await coreContext.fireEvents('suite', 'suiteDone', this);
             let childSuite = suiteService.suitesStack.pop();
             let currentRunningSuite = suiteService.suitesStack.pop();
             suiteService.setCurrentRunningSuite(currentRunningSuite);
             suiteService.suitesStack.push(currentRunningSuite);
         }
+        console.info(`${TAG}  asyncRun EXIT suite "${this.description}"`);
     }
 
     async runAsyncHookFunc(hookName) {
@@ -824,6 +1128,35 @@ SuiteService.Suite = class {
 
         }
     }
+
+    // Worker parallel mode: execute assignedSuites after filtering, in order
+    async parallelRun(coreContext) {
+        const configService = coreContext.getDefaultService('config');
+        const specService = coreContext.getDefaultService('spec');
+        const assignedSuites = configService.parallel.assignedSuites;
+
+        console.info(`${TAG}  parallelRun ENTER, childSuites=${this.childSuites.length}, assignedSuites=${JSON.stringify(assignedSuites)}`);
+
+        // Filter: only keep suites assigned to current worker (by index)
+        const filteredSuites = this.childSuites.filter(
+            (suite, i) => assignedSuites.indexOf(i) !== -1
+        );
+
+        console.info(`${TAG} parallelRun: assigned ${filteredSuites.length} suites, names: ${JSON.stringify(filteredSuites.map(s => s.description))}`);
+
+        for (const suite of filteredSuites) {
+            // break-on-error mode
+            if (configService.isBreakOnError() && specService.getStatus()) {
+                console.info(`${TAG} parallelRun: breakOnError triggered, stopping`);
+                break;
+            }
+            console.info(`${TAG}  parallelRun suite "${suite.description}" START`);
+            await suite.asyncRun(coreContext);
+            console.info(`${TAG}  parallelRun suite "${suite.description}" DONE`);
+        }
+        console.info(`${TAG}  parallelRun EXIT`);
+    }
+
 };
 
 class SpecService {
@@ -870,9 +1203,103 @@ class SpecService {
         this.specSkipReason = '';
     }
 
-    it(desc, filter, func, timeout, tag) {
+    shouldSkipItForWorkerMode(desc, configService, suiteService) {
+        // Worker parallel mode: skip it registration outside assignedSuites (not counted, not executed)
+        if (configService.parallel.executeMode === 'parallel' && configService.parallel.assignedSuites && configService.parallel.assignedSuites.length > 0) {
+            const stack = suiteService.suitesStack;
+            const topLevelSuite = stack.length > 1 ? stack[1] : stack[0];
+            const topLevelIdx = suiteService.rootSuite.childSuites.indexOf(topLevelSuite);
+            if (configService.parallel.assignedSuites.indexOf(topLevelIdx) === -1) {
+                console.info(`${TAG}worker mode: skip it ${desc} (top-level suite index ${topLevelIdx} not assigned)`);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    resolveItParameters(arg4, arg5) {
+        // Parameter disambiguation:
+        //   it(name, attr, fn, timeout: number, tag?: string)  → historical signature
+        //   it(name, attr, fn, opt: ItOptions)                 → new signature with parallelizable flag
+        let timeout = undefined;
+        let tag = undefined;
+         // Default parallelizable: true. Unmarked its participate in concurrency
+        // (async/worker modes); explicit parallelizable:false opts out.
+        let isParallelizable = true;
+        if (typeof arg4 === 'number') {
+            timeout = arg4;
+            tag = arg5;
+        } else if (typeof arg4 === 'object' && arg4 !== null) {
+            timeout = arg4.timeout;
+            tag = arg4.tag;
+            isParallelizable = arg4.parallelizable !== false;
+        }
+        return { timeout, tag, isParallelizable };
+    }
+
+    resolveSpecParallelizable(desc, isParallelizable, suiteService) {
+        // Downward propagation: a suite-level parallelizable:false declaration
+        // constrains ALL nested content, not just suite-level distribution.
+        // Any spec registered inside a non-parallelizable suite (at any
+        // nesting depth, via suitesStack) is forced serial — its grouping in
+        // asyncRunSpecs then lands in serialSpecs, so a non-parallelizable
+        // describe runs its inner its sequentially (suite mark wins over the
+        // spec-level default/explicit flag).
+        for (const openSuite of suiteService.suitesStack) {
+            if (openSuite.isParallelizable === false) {
+                if (isParallelizable) {
+                    console.info(`${TAG} it "${desc}" forced serial (inside non-parallelizable suite "${openSuite.description}")`);
+                }
+                isParallelizable = false;
+                break;
+            }
+        }
+        return isParallelizable;
+    }
+
+    registerSpec(desc, filter, func, timeout, isParallelizable, configService, suiteService) {
+        let processedFunc = processFunc(this.coreContext, func, timeout);
+        const spec = new SpecService.Spec({ description: desc, fi: filter, fn: processedFunc, isParallelizable: isParallelizable });
+        if (this.isSkipSpec) {
+            spec.isSkip = true;
+            spec.skipReason = this.specSkipReason;
+        }
+        this.initSpecService();
+        if (configService.runSkipped === 'skipped' && !spec.isSkip) {
+            console.info(`${TAG} runSkipped is skipped , just run xit, don't run it: ${spec.description}`);
+            return;
+        }
+        if (suiteService.getCurrentRunningSuite().isSkip && !spec.isSkip) {
+            configService.filterXdescribe.push(suiteService.getCurrentRunningSuite().description);
+        }
+        if (typeof this.coreContext.getServices('dataDriver') !== 'undefined' && configService.dryRun !== 'true') {
+            let specStress = this.coreContext.getServices('dataDriver').dataDriver.getSpecStress(desc);
+            for (let i = 1; i < specStress; i++) {
+                this.totalTest++;
+                suiteService.getCurrentRunningSuite().pushSpec(spec);
+            }
+        }
+        // dryRun mode doesn't count stress test duplicate data
+        if (configService.dryRun !== 'true') {
+            let stress = configService.getStress(); // CLI-configured stress test
+            console.info(`${TAG}stress length : ${stress}`);
+            for (let i = 1; i < stress; i++) {
+                this.totalTest++;
+                suiteService.getCurrentRunningSuite().pushSpec(spec);
+            }
+        }
+        this.totalTest++;
+        suiteService.getCurrentRunningSuite().pushSpec(spec);
+    }
+
+    it(desc, filter, func, arg4, arg5) {
         const suiteService = this.coreContext.getDefaultService('suite');
         const configService = this.coreContext.getDefaultService('config');
+        if (this.shouldSkipItForWorkerMode(desc, configService, suiteService)) {
+            return;
+        }
+        const { timeout, tag, isParallelizable } = this.resolveItParameters(arg4, arg5);
+        const finalIsParallelizable = this.resolveSpecParallelizable(desc, isParallelizable, suiteService);
         let isFilter = new NestFilter().filterNestName(suiteService.targetSuiteArray, suiteService.targetSpecArray, suiteService.suitesStack, desc);
 
         if (configService.testTag.length > 0 && configService.filterWithTestTag(tag)) {
@@ -889,38 +1316,7 @@ class SpecService {
             console.info(`${TAG}filter it :${desc}`);
             this.initSpecService();
         } else {
-            let processedFunc = processFunc(this.coreContext, func, timeout);
-            const spec = new SpecService.Spec({ description: desc, fi: filter, fn: processedFunc });
-            if (this.isSkipSpec) {
-                spec.isSkip = true;
-                spec.skipReason = this.specSkipReason;
-            }
-            this.initSpecService();
-            if (configService.runSkipped === 'skipped' && !spec.isSkip) {
-                console.info(`${TAG} runSkipped is skipped , just run xit, don't run it: ${spec.description}`);
-                return;
-            }
-            if (suiteService.getCurrentRunningSuite().isSkip && !spec.isSkip) {
-                configService.filterXdescribe.push(suiteService.getCurrentRunningSuite().description);
-            }
-            if (typeof this.coreContext.getServices('dataDriver') !== 'undefined' && configService['dryRun'] !== 'true') {
-                let specStress = this.coreContext.getServices('dataDriver').dataDriver.getSpecStress(desc);
-                for (let i = 1; i < specStress; i++) {
-                    this.totalTest++;
-                    suiteService.getCurrentRunningSuite().pushSpec(spec);
-                }
-            }
-            // dryRun 状态下不统计压力测试重复数据
-            if (configService['dryRun'] !== 'true') {
-                let stress = configService.getStress(); // 命令配置压力测试
-                console.info(`${TAG}stress length : ${stress}`);
-                for (let i = 1; i < stress; i++) {
-                    this.totalTest++;
-                    suiteService.getCurrentRunningSuite().pushSpec(spec);
-                }
-            }
-            this.totalTest++;
-            suiteService.getCurrentRunningSuite().pushSpec(spec);
+            this.registerSpec(desc, filter, func, timeout, finalIsParallelizable, configService, suiteService);
         }
     }
 
@@ -954,8 +1350,8 @@ class SpecService {
     apis() {
         const _this = this;
         return {
-            it: function (desc, filter, func, timeout, tag) {
-                return _this.it(desc, filter, func, timeout, tag);
+            it: function (desc, filter, func, arg4, arg5) {
+                return _this.it(desc, filter, func, arg4, arg5);
             },
             xit: function (desc, filter, func, reason) {
                 return _this.xit(desc, filter, func, reason);
@@ -980,6 +1376,7 @@ SpecService.Spec = class {
         this.isSkip = false;
         this.skipReason = '';
         this.expectMsg = '';
+        this.isParallelizable = attrs.isParallelizable !== undefined ? attrs.isParallelizable : true;
     }
 
     setResult() {
@@ -1072,31 +1469,22 @@ class ExpectService {
 
     initWrapMatchers(currentRunningSpec) {
         return {
-            // 翻转标识
             isNot: false,
-            // 翻转方法
+            expectMsg: '',
             not: function () {
                 this.isNot = true;
                 return this;
             },
             message: function (msg) {
-                currentRunningSpec.expectMsg = msg;
-                console.info(`${TAG} msg: ${msg}`);
+                this.expectMsg = msg;
                 return this;
             }
         };
-
-    }
-
-    throwAssertError(result, currentRunningSpec, currentRunningSuite) {
-        const assertError = new AssertException(result.message);
-        if (!currentRunningSpec) {
-            currentRunningSuite.hookError = assertError;
-        }
-        throw assertError;
     }
 
     handleWithAssertPromise(_this, wrappedMatchers, matcherName, actualValue, currentRunningSpec, currentRunningSuite) {
+        const specService = _this.coreContext.getDefaultService('spec');
+        const suiteService = _this.coreContext.getDefaultService('suite');
         wrappedMatchers[matcherName] = async function (...args) {
             await _this.matchers[matcherName](actualValue, args).then(function (result) {
                 if (wrappedMatchers.isNot) {
@@ -1105,13 +1493,33 @@ class ExpectService {
                 result.actualValue = actualValue;
                 result.checkFunc = matcherName;
                 if (!result.pass) {
-                    _this.throwAssertError(result, currentRunningSpec, currentRunningSuite);
+                    // Only set hookError if there's no current spec (hook context).
+                    // Do NOT set spec.fail here — the thrown assertError will be caught
+                    // by asyncRunSpecs/run catch block, which sets specItem.fail on the
+                    // CORRECT spec. Setting spec.fail here would write to whatever
+                    // currentRunningSpec points to, which under describe-level concurrency
+                    // may be a different suite's spec, causing pass/fail misattribution.
+                    ExpectService.throwAssertFailure(result, wrappedMatchers, specService, suiteService, currentRunningSuite);
                 }
             });
         };
     }
 
+    // Build and throw the AssertException, setting hookError when no current spec exists.
+    static throwAssertFailure(result, wrappedMatchers, specService, suiteService, currentRunningSuite) {
+        const assertError = new AssertException(result.message);
+        assertError.expectMsg = wrappedMatchers.expectMsg || '';
+        const spec = specService.getCurrentRunningSpec();
+        if (!spec) {
+            const suite = suiteService.getCurrentRunningSuite() || currentRunningSuite;
+            suite.hookError = assertError;
+        }
+        throw assertError;
+    }
+
     handleWithoutAssertPromise(_this, wrappedMatchers, matcherName, actualValue, currentRunningSpec, currentRunningSuite) {
+        const specService = _this.coreContext.getDefaultService('spec');
+        const suiteService = _this.coreContext.getDefaultService('suite');
         wrappedMatchers[matcherName] = function (...args) {
             const result = _this.customMatchers.includes(matcherName)
                 ? _this.matchers[matcherName](actualValue, args[0]) : _this.matchers[matcherName](actualValue, args);
@@ -1122,7 +1530,14 @@ class ExpectService {
             result.actualValue = actualValue;
             result.checkFunc = matcherName;
             if (!result.pass) {
-                _this.throwAssertError(result, currentRunningSpec, currentRunningSuite);
+                const assertError = new AssertException(result.message);
+                assertError.expectMsg = wrappedMatchers.expectMsg || '';
+                const spec = specService.getCurrentRunningSpec();
+                if (!spec) {
+                    const suite = suiteService.getCurrentRunningSuite() || currentRunningSuite;
+                    suite.hookError = assertError;
+                }
+                throw assertError;
             }
         };
     }
@@ -1181,20 +1596,21 @@ class ReportService {
         console.info(`${TAG}[start] start run suites`);
     }
 
-    async suiteStart() {
-        console.info(`${TAG}[suite start]${this.suiteService.getCurrentRunningSuite().description}`);
+    async suiteStart(suiteItem) {
+        const suite = suiteItem || this.suiteService.getCurrentRunningSuite();
+        console.info(`${TAG}[suite start]${suite.description}`);
     }
 
-    async specStart() {
-        console.info(`${TAG}start running case '${this.specService.currentRunningSpec.description}'`);
+    async specStart(specItem) {
+        const spec = specItem || this.specService.currentRunningSpec;
+        console.info(`${TAG}start running case '${spec.description}'`);
         this.index = this.index + 1;
-        let spec = this.specService.currentRunningSpec;
         spec.startTime = await SysTestKit.getRealTime();
     }
 
-    async specDone() {
+    async specDone(specItem) {
         let msg = '';
-        let spec = this.specService.currentRunningSpec;
+        const spec = specItem || this.specService.currentRunningSpec;
         let suite = this.suiteService.currentRunningSuite;
         spec.duration = await SysTestKit.getRealTime() - spec.startTime;
         suite.duration += spec.duration;
@@ -1207,14 +1623,16 @@ class ReportService {
         } else {
             this.formatPrint('pass', spec.description + ' ; consuming ' + spec.duration + 'ms');
         }
-        if (spec.hookError.length > 0) {
-            spec.hookError.forEach(e => this.formatPrint('hookError', e?.message));
+        if (spec.hookError && spec.hookError.length > 0) {
+            for (const hookErr of spec.hookError) {
+                this.formatPrint('hookError', hookErr?.message);
+            }
         }
-        this.formatPrint(this.specService.currentRunningSpec.error, msg);
+        this.formatPrint(spec.error, msg);
     }
 
-    suiteDone() {
-        let suite = this.suiteService.currentRunningSuite;
+    suiteDone(suiteItem) {
+        let suite = suiteItem || this.suiteService.currentRunningSuite;
         let message = suite.hookError ? `, ${suite.hookError?.message}` : '';
         console.info(`[suite end] ${suite.description} consuming ${suite.duration} ms${message}`);
     }

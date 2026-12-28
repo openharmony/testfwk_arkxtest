@@ -70,8 +70,9 @@ class ReportService {
   specDone(): void {
     const spec = this.specService.currentRunningSpec;
     const suite = this.suiteService.currentRunningSuite;
-    if (spec) {
-      spec.duration = SysTestKit.getRealTime() - spec.startTime;
+    if (spec && suite) {
+      const now = SysTestKit.getRealTime();
+      spec.duration = spec.startTime > 0 ? now - spec.startTime : 0;
       suite.duration += spec.duration;
       const err = spec.error;
       const fail = spec.fail;
@@ -94,8 +95,10 @@ class ReportService {
 
   suiteDone(): void {
     let suite = this.suiteService.currentRunningSuite;
-    let message = suite.hookError ? `, ${suite.hookError?.message}` : '';
-    console.info(`[suite end] ${suite.description} consuming ${suite.duration} ms${message}`);
+    if (suite) {
+      let message = suite.hookError ? `, ${suite.hookError?.message}` : '';
+      console.info(`[suite end] ${suite.description} consuming ${suite.duration} ms${message}`);
+    }
   }
 
   taskDone(): void {
