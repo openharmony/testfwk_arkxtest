@@ -12,5 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-export { MockSetup, MockKit, when } from './src/main/mock/MockKit.js';
-export { ArgumentMatchers } from './src/main/mock/ArgumentMatchers.js';
+
+import { MockKit, when, ArgumentMatchers } from '@ohos/hypium';
+export { MockKit, when, ArgumentMatchers };
+export { MockSetup } from './src/main/mock/MockKit';
