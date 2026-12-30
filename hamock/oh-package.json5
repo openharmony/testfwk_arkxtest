@@ -20,7 +20,9 @@
   main: 'index.ets',
   author: 'huawei',
   license: 'Apache-2.0',
-  dependencies: {},
+  dependencies: {
+    '@ohos/hypium': '1.0.29'
+  },
   ohos: {
     org: 'ohos',
   },

@@ -13,5 +13,6 @@
  * limitations under the License.
  */
 
-export { MockSetup, MockKit, when } from './src/main/mock/MockKit';
-export { ArgumentMatchers } from './src/main/mock/ArgumentMatchers';
+import { MockKit, when, ArgumentMatchers } from '@ohos/hypium';
+export { MockKit, when, ArgumentMatchers };
+export { MockSetup } from './src/main/mock/MockKit';
